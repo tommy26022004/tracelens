@@ -84,6 +84,18 @@
                             <p class="rounded-md bg-amber-50 p-3 text-sm text-amber-900">The original PDF is unavailable for this older result. Re-upload the package to preserve its source files.</p>
                         {/if}
 
+                        <div class="min-h-80 overflow-auto rounded-lg bg-slate-100 p-4">
+                            {#if chunk.preview_url && selectedPage}
+                                {#if previewFailed}
+                                    <p class="text-sm text-red-700">Unable to load this page preview. Use “Open original PDF” to inspect the source.</p>
+                                {:else}
+                                    <img class="mx-auto w-full bg-white shadow" src={chunk.preview_url + '/' + selectedPage} alt={chunk.filename + ', page ' + selectedPage} onerror={() => previewFailed = true} />
+                                {/if}
+                            {:else}
+                                <p class="text-sm text-slate-500">A verified original page will appear here when available.</p>
+                            {/if}
+                        </div>
+
                         <details>
                             <summary class="cursor-pointer text-sm font-semibold text-slate-600">Extracted context</summary>
                             <p class="mt-2 whitespace-pre-line rounded-md bg-slate-50 p-3 text-sm leading-relaxed text-slate-800">{chunk.text}</p>
@@ -107,22 +119,6 @@
                             <summary class="cursor-pointer text-xs text-slate-500">Technical reference</summary>
                             <p class="mt-2 break-all font-mono text-xs text-slate-600">{chunkId}</p>
                         </details>
-                    </div>
-                    <div class="min-h-80 overflow-auto bg-slate-100 p-4">
-                        {#if chunk.preview_url && selectedPage}
-                            {#if previewFailed}
-                                <p class="p-4 text-sm text-red-700">Unable to load this page preview. Use “Open original PDF” to inspect the source.</p>
-                            {:else}
-                                <img
-                                    class="mx-auto w-full bg-white shadow"
-                                    src={chunk.preview_url + '/' + selectedPage}
-                                    alt={chunk.filename + ', page ' + selectedPage}
-                                    onerror={() => previewFailed = true}
-                                />
-                            {/if}
-                        {:else}
-                            <p class="p-4 text-sm text-slate-500">A verified original page will appear here when available.</p>
-                        {/if}
                     </div>
                 </div>
             {/if}

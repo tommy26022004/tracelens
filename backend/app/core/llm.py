@@ -169,15 +169,23 @@ class GroqLLM:
 
     def generate_structured(self, prompt: str, schema: type[T]) -> T:
         schema_json = json.dumps(schema.model_json_schema(), separators=(",", ":"))
-        content = self._chat_completion(
+        structured_prompt = (
             prompt
             + "\n\nReturn only one valid JSON object matching this schema exactly. "
             + "Do not use Markdown fences or comments. Escape every line break inside "
             + "a JSON string as \\n; never place a literal newline inside a string value.\n"
-            + schema_json,
-            response_format={"type": "json_object"},
-            temperature=0.0,
+            + schema_json
         )
+        try:
+            content = self._chat_completion(
+                structured_prompt,
+                response_format={"type": "json_object"},
+                temperature=0.0,
+            )
+        except RuntimeError as error:
+            if "failed to generate json" not in str(error).lower():
+                raise
+            content = self._chat_completion(structured_prompt, temperature=0.0)
         return schema.model_validate_json(content)
 
 

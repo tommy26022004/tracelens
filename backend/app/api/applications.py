@@ -77,9 +77,11 @@ class AnalysisJobResponse(BaseModel):
     phase: str
     result: AnalysisResponse | None = None
     error: str | None = None
+    owner_process: str | None = None
 
 
 _job_store: AnalysisJobStore = PersistentAnalysisJobStore()
+_process_id = str(uuid.uuid4())
 
 
 def _save_job(job: AnalysisJobResponse) -> None:
@@ -270,7 +272,8 @@ async def analyse(files: Annotated[list[UploadFile], File()]) -> AnalysisRespons
 def _run_analysis_job(job_id: str, tmp_dir: Path, pdf_paths: list[str]) -> None:
     _save_job(
         AnalysisJobResponse(
-            job_id=job_id, status=JobStatus.PROCESSING, progress=10, phase="reading"
+            job_id=job_id, status=JobStatus.PROCESSING, progress=10, phase="reading",
+            owner_process=_process_id,
         )
     )
     try:
@@ -315,6 +318,7 @@ async def start_analysis_job(
         status=JobStatus.QUEUED,
         progress=5,
         phase="queued",
+        owner_process=_process_id,
     )
     try:
         _save_job(queued)
@@ -333,6 +337,13 @@ async def get_analysis_job(job_id: str) -> AnalysisJobResponse:
         raise HTTPException(503, str(error)) from error
     if job is None:
         raise HTTPException(404, "Analysis job not found")
+    if job.status in {JobStatus.QUEUED, JobStatus.PROCESSING} and job.owner_process != _process_id:
+        job = job.model_copy(update={
+            "status": JobStatus.FAILED,
+            "phase": "interrupted",
+            "error": "Analysis was interrupted by a server restart. Your files need to be uploaded again to retry.",
+        })
+        _save_job(job)
     return job
 
 

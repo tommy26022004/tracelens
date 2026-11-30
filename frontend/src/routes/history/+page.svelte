@@ -240,6 +240,9 @@
                 </div>
             {/if}
             <p class="mt-2 line-clamp-2 break-words text-sm text-slate-600">{entry.details}</p>
+            {#if entry.category === 'analysis' && entry.status === 'completed'}
+                <a href={`/?saved=${entry.id}`} class="mt-3 inline-block rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white">Open assessment</a>
+            {/if}
             <details class="mt-4">
                 <summary class="cursor-pointer text-sm font-semibold text-brand-700">View record · evidence & follow-ups</summary>
                 <div class="mt-4 border-t border-slate-200 pt-4">
@@ -260,7 +263,7 @@
             {/if}
             {#if entry.category === 'analysis'}<p class="mt-3 text-sm text-slate-500">{entry.document_count} documents · {entry.duration_seconds}s · App version {entry.version}</p>{/if}
             {#if entry.category === 'analysis'}
-                <a href={`/?saved=${entry.id}`} class="mt-3 mr-3 inline-block rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white">Open full dashboard</a>
+                {#if entry.status === 'completed'}<a href={`/?saved=${entry.id}`} class="mt-3 mr-3 inline-block rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white">Open assessment</a>{/if}
                 <button class="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" disabled={snapshotLoading === entry.id} onclick={() => inspect(entry)}>{snapshotLoading === entry.id ? 'Loading…' : 'Inspect saved result'}</button>
                 {#if snapshots[entry.id]}
                     {@const snapshot = snapshots[entry.id]}

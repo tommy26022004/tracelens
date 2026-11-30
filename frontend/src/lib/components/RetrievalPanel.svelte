@@ -14,7 +14,7 @@
 
 <details class="neo-card rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
 	<summary class="cursor-pointer text-sm font-semibold text-slate-900">
-		RAG evidence · {retrieval.evidence.length} excerpts · {retrievalLabel(retrieval.status)}
+		Supporting excerpts · {retrieval.evidence.length} excerpts · {retrievalLabel(retrieval.status)}
 	</summary>
 	<div class="mt-4 space-y-4 text-sm">
 		<p class="text-sm text-slate-600">Search completion applies only to available sources. Missing document categories can still prevent a full 5C assessment.</p>

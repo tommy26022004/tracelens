@@ -128,6 +128,7 @@
 	import type { AnalysisResponse, ChunkDetail, Rating } from '$lib/types';
 
 	let files: File[] = $state([]);
+	const totalFileBytes = $derived(files.reduce((total, file) => total + file.size, 0));
 	let dragging = $state(false);
 	let analysing = $state(false);
     let result: AnalysisResponse | null = $state(null);
@@ -445,7 +446,7 @@
 
 		{#if files.length > 0}
 			<p class="mt-4 text-sm font-medium text-slate-700">
-				{files.length} PDFs · {(files.reduce((total, file) => total + file.size, 0) / 1048576).toFixed(1)} MB
+				{files.length} PDFs · {totalFileBytes < 1048576 ? `${(totalFileBytes / 1024).toFixed(1)} KB` : `${(totalFileBytes / 1048576).toFixed(1)} MB`}
 			</p>
 			<ul class="mt-2 max-h-64 space-y-1 overflow-y-auto text-sm text-slate-700">
 				{#each files as file (file)}
@@ -592,6 +593,7 @@
 				{:else}
 					<p class="mt-4 text-sm text-slate-600">The inventory checks found no listed gaps. This does not verify authenticity, financial accuracy, or evidence sufficiency; continue reviewing the original documents.</p>
 				{/if}
+				<p class="mt-4 text-sm text-slate-600">No account is needed to view evidence. Sign in only to save human verification.</p>
                 <div class="mt-4 rounded-lg border border-slate-200 bg-white/70 p-4">{#if reviewerToken}<p class="text-sm">Signed in as <strong>{reviewer}</strong> <button type="button" class="ml-3 underline" onclick={signOutReviewer}>Sign out</button></p>{:else}<form onsubmit={signInReviewer} class="flex flex-wrap items-end gap-3"><label class="text-sm">Reviewer username<input class="mt-1 block rounded border p-2" autocomplete="username" bind:value={reviewerUsername} required /></label><label class="text-sm">Password<input class="mt-1 block rounded border p-2" type="password" autocomplete="current-password" bind:value={reviewerPassword} required /></label><button class="rounded bg-brand-600 px-4 py-2 text-sm font-semibold text-white" disabled={reviewerSigningIn}>{reviewerSigningIn ? 'Signing in…' : 'Sign in to review'}</button></form>{/if}{#if reviewError}<p role="alert" class="mt-2 text-sm text-red-700">{reviewError}</p>{/if}</div>
 			</section>
 		{/if}

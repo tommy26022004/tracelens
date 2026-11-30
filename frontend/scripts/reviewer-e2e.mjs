@@ -22,8 +22,9 @@ try {
     await page.getByText(`Signed in as ${reviewerUsername}`).waitFor();
     await action.getByLabel('Human verification').selectOption('needs_documents');
     await action.getByLabel(/Review note for/).fill('E2E: request missing synthetic bank statements.');
+    const savedReview = page.waitForResponse((response) => response.url().includes('/api/reviews/') && response.request().method() === 'PUT');
     await action.getByRole('button', { name: 'Save verification' }).click();
-    await page.waitForFunction(() => !document.querySelector('[aria-labelledby="readiness-title"] li button')?.textContent?.includes('Saving'));
+    assert.equal((await savedReview).status(), 200);
     const applicationId = await page.getByText(/^Application ID:/).first().textContent();
     const api = process.env.TRACELENS_API_URL ?? 'http://localhost:8000';
     const runId = applicationId?.replace('Application ID:', '').trim();

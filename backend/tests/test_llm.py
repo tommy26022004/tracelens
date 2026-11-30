@@ -113,6 +113,24 @@ def test_groq_retries_transient_json_generation_failure() -> None:
     assert attempts == 2
 
 
+def test_groq_uses_schema_validated_fallback_after_json_mode_failure() -> None:
+    formats = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        formats.append(payload.get("response_format"))
+        if payload.get("response_format"):
+            return httpx.Response(400, json={"error": {"message": "Failed to generate JSON"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"answer":"yes"}'}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://api.groq.com/openai/v1")
+    provider = GroqLLM(api_key="test-key", client=client, sleep_fn=lambda delay: None)
+
+    assert provider.generate_structured("Question", ExampleResult) == ExampleResult(answer="yes")
+    assert len(formats) == 5
+    assert formats[-1] is None
+
+
 def test_groq_retries_tpm_request_limit() -> None:
     attempts = 0
     delays: list[float] = []

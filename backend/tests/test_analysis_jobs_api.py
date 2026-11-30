@@ -86,3 +86,19 @@ def test_failed_job_does_not_show_one_hundred_percent(monkeypatch, tmp_path):
     job = applications._load_job(job_id)
     assert job.status == applications.JobStatus.FAILED
     assert job.progress == 55
+
+
+def test_interrupted_job_becomes_retryable_after_process_restart(monkeypatch):
+    job_id = "interrupted-after-restart"
+    applications._save_job(applications.AnalysisJobResponse(
+        job_id=job_id, status=applications.JobStatus.PROCESSING,
+        progress=80, phase="summarising", owner_process="previous-process"))
+
+    response = client.get(f"/api/applications/analyse/jobs/{job_id}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["phase"] == "interrupted"
+    assert response.json()["progress"] == 80
+    assert "upload" in response.json()["error"]
+    assert applications._load_job(job_id).status == applications.JobStatus.FAILED
