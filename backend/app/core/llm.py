@@ -124,7 +124,14 @@ class GroqLLM:
                 except (AttributeError, ValueError):
                     detail = response.text.lower()
                 retryable_rate_limit = "tokens per minute" in detail or "tpm" in detail
-            if not retryable_rate_limit or attempt == 3:
+            retryable_generation = False
+            if response.status_code == 400:
+                try:
+                    detail = str(response.json().get("error", {}).get("message", "")).lower()
+                except (AttributeError, ValueError):
+                    detail = response.text.lower()
+                retryable_generation = "failed to generate json" in detail
+            if not (retryable_rate_limit or retryable_generation) or attempt == 3:
                 break
             retry_after = response.headers.get("retry-after")
             try:

@@ -7,7 +7,10 @@ function escapeHtml(value: unknown): string {
     })[character] ?? character);
 }
 
-export function buildReviewReport(result: AnalysisResponse): string {
+export interface VerificationRecord { action_id: string; status: string; note: string; reviewer: string; updated_at: string }
+export interface VerificationEvent { action_id: string; previous_status: string | null; status: string; note: string; reviewer: string; created_at: string }
+
+export function buildReviewReport(result: AnalysisResponse, reviews: VerificationRecord[] = [], events: VerificationEvent[] = []): string {
     const actions = buildReadinessActions(result);
     const dimensions = ['character', 'capacity', 'capital', 'collateral', 'conditions'] as const;
     const fiveC = result.five_c as Partial<Record<(typeof dimensions)[number], { rating: string; reasoning: string }>>;
@@ -25,6 +28,8 @@ export function buildReviewReport(result: AnalysisResponse): string {
 <h2>Assessment overview</h2><p><strong>${escapeHtml(result.risk_summary?.headline ?? 'No summary available')}</strong></p><p style="white-space:pre-wrap">${escapeHtml(result.risk_summary?.body ?? 'No assessment narrative available.')}</p>
 <h2>Reported financial metrics</h2>${(result.ratios?.financial_ratios ?? []).length ? result.ratios.financial_ratios!.map((period) => `<div class="card"><strong>Period ending ${escapeHtml(period.period_end)}</strong>${[period.current_ratio, period.debt_to_equity, period.net_profit_margin, period.interest_coverage, period.dsr].map((ratio) => `<p>${escapeHtml(ratio.name)}: ${escapeHtml(ratio.value ?? 'Unavailable')} · ${escapeHtml(ratio.formula)}</p>`).join('')}</div>`).join('') : '<p>No financial-ratio record available.</p>'}
 <h2>Document readiness actions</h2>${actions.length ? actions.map((action) => `<div class="card"><strong>${escapeHtml(action.title)}</strong><p>${escapeHtml(action.detail)}</p><small>Relevant 5Cs: ${escapeHtml(action.dimensions.join(', ') || 'General document review')}</small></div>`).join('') : '<p>No inventory gaps detected. Evidence sufficiency and authenticity still require human verification.</p>'}
+<h2>Human verification</h2>${reviews.length ? reviews.map((review) => `<div class="card"><strong>${escapeHtml(review.action_id)} — ${escapeHtml(review.status)}</strong><p>${escapeHtml(review.note)}</p><small>Reviewer: ${escapeHtml(review.reviewer)} · ${escapeHtml(review.updated_at)}</small></div>`).join('') : '<p>No human verification has been recorded.</p>'}
+<h2>Review audit trail</h2>${events.length ? list(events.map((event) => `${event.created_at}: ${event.reviewer} changed ${event.action_id} from ${event.previous_status ?? 'unreviewed'} to ${event.status}. ${event.note}`)) : '<p>No review changes recorded.</p>'}
 <h2>Provisional 5C assessment</h2>${dimensions.map((name) => { const item = fiveC[name]; return `<div class="card"><strong>${escapeHtml(name.toUpperCase())}: ${escapeHtml(item?.rating ?? 'Unavailable')}</strong><p>${escapeHtml(item?.reasoning ?? 'No assessment available.')}</p></div>`; }).join('')}
 <h2>Validation findings</h2>${list((result.inconsistencies ?? []).map((finding) => `${finding.severity.toUpperCase()} ${finding.code}: ${finding.message}`))}
 <h2>Recommended human checks</h2>${list(result.risk_summary?.recommended_human_checks ?? [])}

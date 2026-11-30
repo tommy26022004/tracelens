@@ -28,3 +28,8 @@ app/
 ```
 
 Each domain folder maps directly to a step in the proposal's 6-step agent workflow.
+## Reviewer verification (local)
+
+For Docker, recreate the backend container once to mount the account script: `docker compose up -d --no-deps --force-recreate backend`. Then provision each reviewer with `docker compose exec backend /app/.venv/bin/python scripts/create_reviewer.py USERNAME` and enter a unique password (minimum 6 characters) at the prompts. For non-Docker local development, run `python scripts/create_reviewer.py USERNAME` from the backend directory with a working `DATABASE_URL`.
+
+Accounts are stored in PostgreSQL; the password is salted and hashed, and changing it revokes prior sessions. Review updates require a short-lived bearer session obtained from `/api/reviewer-auth/login`. The username comes from that session, not from the review request. The browser stores the session only in session storage and offers sign-out. This is a local-prototype account system, not an organisation-wide identity provider. Do not expose it publicly without HTTPS, account administration, rate limiting, and access controls for read-only analysis/document endpoints.

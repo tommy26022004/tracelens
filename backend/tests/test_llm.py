@@ -96,6 +96,23 @@ def test_groq_retries_rate_limit_using_retry_after() -> None:
     assert delays == [0.0]
 
 
+def test_groq_retries_transient_json_generation_failure() -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(400, json={"error": {"message": "Failed to generate JSON. Please adjust your prompt."}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "recovered"}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://api.groq.com/openai/v1")
+    provider = GroqLLM(api_key="test-key", model="test-model", client=client, sleep_fn=lambda delay: None)
+
+    assert provider.generate_text("Hi") == "recovered"
+    assert attempts == 2
+
+
 def test_groq_retries_tpm_request_limit() -> None:
     attempts = 0
     delays: list[float] = []

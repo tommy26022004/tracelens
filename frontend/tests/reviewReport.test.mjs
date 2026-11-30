@@ -28,3 +28,15 @@ test('review report escapes source text and keeps decision-support warning', () 
     assert.match(html, /Decision support only/);
     assert.match(html, /source.pdf — page 2/);
 });
+
+test('review report distinguishes human verification and escapes audit notes', () => {
+    const html = buildReviewReport({
+        application_id: 'test-2', document_ids: [], package_inventory: { documents: [], total_documents: 0, missing_core_kinds: [] },
+        ratios: {}, five_c: {}, inconsistencies: [], risk_summary: null, citation_sources: {}
+    }, [{ action_id: 'bank-coverage', status: 'confirmed', note: '<script>unsafe</script>', reviewer: 'Reviewer A', updated_at: '2026-11-18' }],
+    [{ action_id: 'bank-coverage', previous_status: 'pending', status: 'confirmed', note: 'Checked original', reviewer: 'Reviewer A', created_at: '2026-11-18' }]);
+    assert.match(html, /Human verification/);
+    assert.match(html, /Review audit trail/);
+    assert.match(html, /&lt;script&gt;unsafe&lt;\/script&gt;/);
+    assert.doesNotMatch(html, /<script>unsafe<\/script>/);
+});

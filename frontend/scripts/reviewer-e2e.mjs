@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const site = process.env.TRACELENS_URL ?? 'http://localhost:5173';
+const reviewerUsername = process.env.TRACELENS_E2E_REVIEWER;
+const reviewerPassword = process.env.TRACELENS_E2E_PASSWORD;
+if (!reviewerUsername || !reviewerPassword) throw new Error('Set TRACELENS_E2E_REVIEWER and TRACELENS_E2E_PASSWORD for a provisioned local test account');
+const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+const page = await browser.newPage();
+try {
+    await page.goto(site, { waitUntil: 'networkidle' });
+    const closeTour = page.getByRole('button', { name: 'Close product tour' });
+    if (await closeTour.isVisible()) await closeTour.click();
+    await page.getByRole('button', { name: 'Try sample package' }).click();
+    await page.getByRole('button', { name: 'Analyse package' }).click();
+    await page.getByRole('heading', { name: 'Credit assessment dashboard' }).waitFor({ timeout: 600_000 });
+    const action = page.locator('[aria-labelledby="readiness-title"] li').first();
+    await action.waitFor();
+    await page.getByLabel('Reviewer username').fill(reviewerUsername);
+    await page.getByLabel('Password').fill(reviewerPassword);
+    await page.getByRole('button', { name: 'Sign in to review' }).click();
+    await page.getByText(`Signed in as ${reviewerUsername}`).waitFor();
+    await action.getByLabel('Human verification').selectOption('needs_documents');
+    await action.getByLabel(/Review note for/).fill('E2E: request missing synthetic bank statements.');
+    await action.getByRole('button', { name: 'Save verification' }).click();
+    await page.waitForFunction(() => !document.querySelector('[aria-labelledby="readiness-title"] li button')?.textContent?.includes('Saving'));
+    const applicationId = await page.getByText(/^Application ID:/).first().textContent();
+    const api = process.env.TRACELENS_API_URL ?? 'http://localhost:8000';
+    const runId = applicationId?.replace('Application ID:', '').trim();
+    assert.ok(runId);
+    const token = await page.evaluate(() => sessionStorage.getItem('tracelens-reviewer-token'));
+    const response = await fetch(`${api}/api/reviews/${runId}`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    const initial = await response.json();
+    assert.equal(initial.items[0]?.status, 'needs_documents');
+    assert.match(initial.items[0]?.note ?? '', /request missing synthetic/);
+    const history = await (await fetch(`${api}/api/history?limit=100`)).json();
+    const saved = history.items.find((item) => item.application_id === runId && item.category === 'analysis');
+    assert.ok(saved?.id, 'Analysis history record was not saved');
+    await page.goto(`${site}/?saved=${encodeURIComponent(saved.id)}`, { waitUntil: 'networkidle' });
+    await page.getByRole('heading', { name: 'Credit assessment dashboard' }).waitFor();
+    await page.locator('[aria-labelledby="readiness-title"] li').first().getByLabel('Human verification').waitFor();
+    const restored = await page.locator('[aria-labelledby="readiness-title"] li').first().getByLabel('Human verification').inputValue();
+    assert.equal(restored, 'needs_documents');
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Print / save review report' }).click();
+    const report = await popup;
+    await report.getByText('E2E: request missing synthetic bank statements.', { exact: true }).waitFor();
+    await report.getByRole('heading', { name: 'Review audit trail' }).waitFor();
+    const pdf = await report.pdf({ format: 'A4', printBackground: true });
+    assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+    process.stdout.write(JSON.stringify({ run_id: runId, status: restored, events: initial.events.length, pdf_bytes: pdf.length }) + '\n');
+} finally {
+    await browser.close();
+}

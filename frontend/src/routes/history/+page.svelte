@@ -12,6 +12,7 @@
         configuration?: Record<string, unknown>; application_id?: string;
         expected?: string; actual?: string; improvement?: string;
     };
+    type ReviewSummary = { reviewers: string[]; latest_reviewer: string | null; last_reviewed: string | null; total: number; confirmed: number; needs_attention: number };
     const isProduction = import.meta.env.PROD;
     const categories = isProduction ? ['analysis'] : ['all', 'analysis', 'test', 'bug', 'note'];
     const labels: Record<string, string> = { all: 'All entries', analysis: 'Analysis runs', test: 'Test results', bug: 'Bugs & improvements', note: 'Development notes' };
@@ -37,6 +38,30 @@
     let improvement = $state('');
     let snapshots: Record<string, AnalysisResponse> = $state({});
     let snapshotLoading = $state('');
+    let reviewSummaries: Record<string, ReviewSummary> = $state({});
+    let reviewSummaryError = $state('');
+
+    async function loadReviewSummaries(items: RecordItem[]) {
+        const token = sessionStorage.getItem('tracelens-reviewer-token');
+        if (!token) { reviewSummaries = {}; reviewSummaryError = ''; return; }
+        const runIds = items.filter((item) => item.category === 'analysis' && item.application_id).map((item) => item.application_id as string);
+        if (!runIds.length) { reviewSummaries = {}; return; }
+        try {
+            const batches = Array.from({ length: Math.ceil(runIds.length / 100) }, (_, index) => runIds.slice(index * 100, (index + 1) * 100));
+            const results = await Promise.all(batches.map(async (batch) => {
+                const response = await fetch(apiUrl('/api/reviews/summaries'), {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ run_ids: batch })
+                });
+                if (!response.ok) throw new Error('Review summaries are temporarily unavailable.');
+                return (await response.json()).items as Record<string, ReviewSummary>;
+            }));
+            reviewSummaries = Object.assign({}, ...results);
+            reviewSummaryError = '';
+        } catch (problem) {
+            reviewSummaries = {};
+            reviewSummaryError = problem instanceof Error ? problem.message : 'Review summaries are temporarily unavailable.';
+        }
+    }
 
     function followUps(entry: RecordItem) {
         return linkedFollowUps(records, entry);
@@ -68,6 +93,7 @@
             const data = await response.json();
             records = append ? [...records, ...data.items] : data.items;
             total = data.total;
+            await loadReviewSummaries(records);
         } catch (problem) {
             error = problem instanceof Error ? problem.message : 'Could not load history.';
         } finally {
@@ -150,6 +176,7 @@
         </div>
     {/if}
     {#if error}<div role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>{/if}
+    {#if reviewSummaryError}<div role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{reviewSummaryError} Analysis results remain available.</div>{/if}
     {#if notice}<p role="status" class="text-sm text-emerald-700">{notice}</p>{/if}
 
     {#if showForm && !isProduction}
@@ -203,6 +230,15 @@
                 <time datetime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time>
             </div>
             <div class="mt-3 flex flex-wrap items-center gap-3"><h3 class="font-semibold text-slate-900">{entry.title}</h3><span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium">{entry.status.replaceAll('_', ' ')}</span></div>
+            {#if entry.category === 'analysis' && entry.application_id && !reviewSummaryError}
+                {@const review = reviewSummaries[entry.application_id]}
+                <div class="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                    <span class="rounded-full px-3 py-1 text-xs font-semibold {review?.needs_attention ? 'bg-amber-100 text-amber-900' : review?.total && review.confirmed === review.total ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700'}">{review?.needs_attention ? 'Needs attention' : review?.total && review.confirmed === review.total ? 'All recorded checks confirmed' : review?.total ? 'Review in progress' : 'Not reviewed'}</span>
+                    {#if review?.latest_reviewer}<span>Latest reviewer: {review.latest_reviewer}</span>{/if}
+                    {#if review?.reviewers.length > 1}<span>· {review.reviewers.length} reviewers</span>{/if}
+                    {#if review?.last_reviewed}<time datetime={review.last_reviewed}>· Last reviewed {new Date(review.last_reviewed).toLocaleString()}</time>{/if}
+                </div>
+            {/if}
             <p class="mt-2 line-clamp-2 break-words text-sm text-slate-600">{entry.details}</p>
             <details class="mt-4">
                 <summary class="cursor-pointer text-sm font-semibold text-brand-700">View record · evidence & follow-ups</summary>

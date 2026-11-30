@@ -2,11 +2,103 @@
     import { bankReconciliation } from '$lib/bankReconciliation';
     import { validatePackage } from '$lib/packageValidation';
     import { buildReadinessActions } from '$lib/readinessAdvisor';
-    import { buildReviewReport } from '$lib/reviewReport';
+    import { buildReviewReport, type VerificationRecord, type VerificationEvent } from '$lib/reviewReport';
     import { createDemoPackage } from '$lib/demoPackage';
     import { apiUrl } from '$lib/http';
     import { onMount } from 'svelte';
     let savedResult = $state(false);
+    let reviews: VerificationRecord[] = $state([]);
+    let reviewEvents: VerificationEvent[] = $state([]);
+    let reviewer = $state('');
+    let reviewerUsername = $state('');
+    let reviewerPassword = $state('');
+    let reviewerToken = $state('');
+    let reviewerSigningIn = $state(false);
+    let reviewError = $state('');
+    let reviewSaving = $state('');
+    let reviewDrafts: Record<string, { status: string; note: string }> = $state({});
+    let draftRunId = $state('');
+    async function loadReviews(applicationId: string) {
+        if (!reviewerToken) { reviews = []; reviewEvents = []; return; }
+        if (draftRunId !== applicationId) { reviewDrafts = {}; draftRunId = applicationId; }
+        try {
+            const response = await fetch(apiUrl(`/api/reviews/${encodeURIComponent(applicationId)}`), { headers: { Authorization: `Bearer ${reviewerToken}` } });
+            if (!response.ok) throw new Error('Review records could not be loaded.');
+            const data = await response.json();
+            reviews = data.items;
+            reviewEvents = data.events;
+            reviewDrafts = { ...Object.fromEntries(data.items.map((item: VerificationRecord) => [item.action_id, { status: item.status, note: item.note }])), ...reviewDrafts };
+            reviewError = '';
+        } catch (error) { reviewError = String(error); }
+    }
+    async function signInReviewer(event: SubmitEvent) {
+        event.preventDefault();
+        reviewerSigningIn = true;
+        reviewError = '';
+        try {
+            const response = await fetch(apiUrl('/api/reviewer-auth/login'), {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: reviewerUsername.trim(), password: reviewerPassword })
+            });
+            if (!response.ok) throw new Error('Reviewer sign-in failed. Check your credentials.');
+            const session = await response.json();
+            reviewerToken = session.token;
+            reviewer = session.reviewer;
+            sessionStorage.setItem('tracelens-reviewer-token', reviewerToken);
+            reviewerPassword = '';
+        } catch (error) { reviewError = String(error); }
+        finally { reviewerSigningIn = false; }
+    }
+    async function signOutReviewer() {
+        if (reviewerToken) await fetch(apiUrl('/api/reviewer-auth/logout'), {
+            method: 'POST', headers: { Authorization: `Bearer ${reviewerToken}` }
+        }).catch(() => {});
+        reviewerToken = '';
+        reviewer = '';
+        reviews = [];
+        reviewEvents = [];
+        reviewDrafts = {};
+        sessionStorage.removeItem('tracelens-reviewer-token');
+    }
+    onMount(async () => {
+        const token = sessionStorage.getItem('tracelens-reviewer-token');
+        if (!token) return;
+        const response = await fetch(apiUrl('/api/reviewer-auth/me'), { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+        if (response?.ok) { reviewerToken = token; reviewer = (await response.json()).reviewer; }
+        else sessionStorage.removeItem('tracelens-reviewer-token');
+    });
+    async function saveReview(actionId: string, status: string, note: string) {
+        if (!result || !reviewerToken) { reviewError = 'Sign in as a reviewer before saving.'; return; }
+        reviewSaving = actionId;
+        try {
+            const response = await fetch(apiUrl(`/api/reviews/${encodeURIComponent(result.application_id)}`), {
+                method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reviewerToken}` },
+                body: JSON.stringify({ action_id: actionId, status, note })
+            });
+            if (response.status === 401) { await signOutReviewer(); throw new Error('Reviewer session expired. Sign in again.'); }
+            if (!response.ok) throw new Error('Review update was not saved.');
+            const data = await response.json();
+            reviews = data.items;
+            reviewEvents = data.events;
+            reviewDrafts[actionId] = { status, note };
+            reviewError = '';
+        } catch (error) { reviewError = String(error); }
+        finally { reviewSaving = ''; }
+    }
+    $effect(() => { if (result?.application_id) { reviewerToken; void loadReviews(result.application_id); } });
+    function relatedSources(actionId: string): { chunkId?: string; documentId: string; filename: string; page: number | null }[] {
+        if (!result) return [];
+        const kinds = actionId === 'bank-coverage' ? ['bank_statement']
+            : actionId === 'repayment-schedule' ? ['audited_financials', 'bank_statement'] : [];
+        const documentIds = actionId === 'failed-documents'
+            ? result.package_inventory?.documents?.filter((doc) => doc.extraction_status !== 'extracted').map((doc) => doc.document_id) ?? []
+            : actionId === 'duplicates' ? result.package_inventory?.duplicate_document_ids ?? []
+            : result.package_inventory?.documents?.filter((doc) => kinds.includes(doc.kind)).map((doc) => doc.document_id) ?? [];
+        const cited = Object.entries(result.citation_sources ?? {}).filter(([, source]) => documentIds.includes(source.document_id))
+            .slice(0, 3).map(([chunkId, source]) => ({ chunkId, documentId: source.document_id, filename: source.filename, page: source.pages[0] ?? null }));
+        if (cited.length) return cited;
+        return documentIds.slice(0, 3).map((documentId) => ({ documentId, filename: documentId.split('/').at(-1) ?? documentId, page: null }));
+    }
     let loadingSaved = $state(false);
     let tourOpen = $state(false);
     let tourStep = $state(0);
@@ -160,7 +252,7 @@
 			return;
 		}
 		reportWindow.opener = null;
-		reportWindow.document.write(buildReviewReport(result));
+		reportWindow.document.write(buildReviewReport(result, reviews, reviewEvents));
 		reportWindow.document.close();
 	}
 
@@ -489,12 +581,18 @@
 				{#if readinessActions.length}
 					<ul class="mt-4 grid gap-3 md:grid-cols-2">
 						{#each readinessActions as action (action.id)}
-							<li class="rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 class="font-semibold text-amber-950">{action.title}</h3><p class="mt-2 text-sm text-slate-700">{action.detail}</p>{#if action.dimensions.length}<p class="mt-2 text-xs font-medium text-amber-900">Relevant 5Cs: {action.dimensions.join(', ')}</p>{/if}</li>
+							{@const review = reviews.find((item) => item.action_id === action.id)}
+							{@const sources = relatedSources(action.id)}
+							<li class="rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 class="font-semibold text-amber-950">{action.title}</h3><p class="mt-2 text-sm text-slate-700">{action.detail}</p>{#if action.dimensions.length}<p class="mt-2 text-xs font-medium text-amber-900">Relevant 5Cs: {action.dimensions.join(', ')}</p>{/if}
+                                {#if sources.length}<div class="mt-3 text-xs"><p class="font-semibold">Related supplied evidence (not proof of the missing item)</p>{#each sources as source}{#if source.chunkId}<button type="button" class="mr-2 mt-1 underline" onclick={() => openChunk(source.chunkId!)}>{source.filename}{source.page ? ` · page ${source.page}` : ''}</button>{:else}<a class="mr-2 mt-1 inline-block underline" target="_blank" rel="noreferrer" href={apiUrl(`/api/applications/source-pdfs/${source.documentId.split('/').map(encodeURIComponent).join('/')}`)}>{source.filename} · open PDF (page unverified)</a>{/if}{/each}</div>{:else}<p class="mt-3 text-xs text-amber-900">No source exists for this gap; obtain the missing document before verification.</p>{/if}
+                                <div class="mt-3 grid gap-2"><label class="text-xs font-semibold" for={`review-status-${action.id}`}>Human verification</label><select id={`review-status-${action.id}`} class="rounded border p-2" value={reviewDrafts[action.id]?.status ?? review?.status ?? 'pending'} disabled={!reviewerToken || reviewSaving === action.id}><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="incorrect">Incorrect</option><option value="needs_documents">Needs documents</option></select><textarea class="rounded border p-2" aria-label={`Review note for ${action.title}`} placeholder="Reviewer note" value={reviewDrafts[action.id]?.note ?? review?.note ?? ''} disabled={!reviewerToken}></textarea><button type="button" class="rounded bg-brand-600 px-3 py-2 text-sm font-semibold text-white" disabled={!reviewerToken || reviewSaving === action.id} onclick={(event) => { const fields = event.currentTarget.parentElement; void saveReview(action.id, fields?.querySelector('select')?.value ?? 'pending', fields?.querySelector('textarea')?.value ?? ''); }}>{reviewSaving === action.id ? 'Saving…' : 'Save verification'}</button></div>
+                            </li>
 						{/each}
 					</ul>
 				{:else}
 					<p class="mt-4 text-sm text-slate-600">The inventory checks found no listed gaps. This does not verify authenticity, financial accuracy, or evidence sufficiency; continue reviewing the original documents.</p>
 				{/if}
+                <div class="mt-4 rounded-lg border border-slate-200 bg-white/70 p-4">{#if reviewerToken}<p class="text-sm">Signed in as <strong>{reviewer}</strong> <button type="button" class="ml-3 underline" onclick={signOutReviewer}>Sign out</button></p>{:else}<form onsubmit={signInReviewer} class="flex flex-wrap items-end gap-3"><label class="text-sm">Reviewer username<input class="mt-1 block rounded border p-2" autocomplete="username" bind:value={reviewerUsername} required /></label><label class="text-sm">Password<input class="mt-1 block rounded border p-2" type="password" autocomplete="current-password" bind:value={reviewerPassword} required /></label><button class="rounded bg-brand-600 px-4 py-2 text-sm font-semibold text-white" disabled={reviewerSigningIn}>{reviewerSigningIn ? 'Signing in…' : 'Sign in to review'}</button></form>{/if}{#if reviewError}<p role="alert" class="mt-2 text-sm text-red-700">{reviewError}</p>{/if}</div>
 			</section>
 		{/if}
 		{#if activeView === 'evidence' && result.package_inventory && 'total_documents' in result.package_inventory}
