@@ -4,6 +4,7 @@
     import { buildReadinessActions } from '$lib/readinessAdvisor';
     import { buildReviewReport, type VerificationRecord, type VerificationEvent } from '$lib/reviewReport';
     import { createDemoPackage } from '$lib/demoPackage';
+    import { createLargeDemoPackage } from '$lib/largeDemoPackage';
     import { apiUrl } from '$lib/http';
     import { onMount } from 'svelte';
     let savedResult = $state(false);
@@ -185,15 +186,20 @@
 		tourOpen = false;
 	}
 
-	async function loadDemoPackage() {
+	async function loadDemoPackage(size: 'quick' | 'large' = 'quick') {
 		demoLoading = true;
 		analyseError = null;
-		await new Promise((resolve) => setTimeout(resolve, 180));
-		files = createDemoPackage();
-		uploadNotice = 'Synthetic package ready. Review the four PDFs below, then select Analyse package.';
-		demoLoading = false;
-		window.localStorage.setItem('tracelens-tour-seen-v1', 'true');
-		requestAnimationFrame(() => document.querySelector('[data-upload-card]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+		try {
+			const sampleFiles = size === 'quick' ? createDemoPackage() : await createLargeDemoPackage();
+			files = sampleFiles;
+			uploadNotice = `${sampleFiles.length}/${sampleFiles.length} synthetic sample PDFs loaded. Review the files below, then select Analyse package.`;
+			window.localStorage.setItem('tracelens-tour-seen-v1', 'true');
+			requestAnimationFrame(() => document.querySelector('[data-upload-card]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+		} catch (error) {
+			analyseError = error instanceof Error ? error.message : 'The sample package could not be loaded. Please retry.';
+		} finally {
+			demoLoading = false;
+		}
 	}
 
 	function addFiles(selected: File[]) {
@@ -382,10 +388,11 @@
 				<h2 class="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">Turn an SME loan package into a reviewable, source-linked assessment.</h2>
 				<p class="mt-4 max-w-2xl text-base leading-7 text-slate-600">Try a safe synthetic company package in one click, or bring your own authorised PDFs. No lending decision is made automatically.</p>
 				<div class="mt-6 flex flex-wrap gap-3">
-					<button type="button" class="neo-button rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={demoLoading} onclick={loadDemoPackage}>{demoLoading ? 'Preparing demo…' : 'Try sample package'}</button>
+					<button type="button" class="neo-button rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={demoLoading} onclick={() => loadDemoPackage('quick')}>{demoLoading ? 'Preparing sample…' : 'Quick sample · 4 PDFs'}</button>
+					<button type="button" class="neo-button rounded-xl border border-brand-300 bg-white px-5 py-3 text-sm font-semibold text-brand-800 disabled:opacity-60" disabled={demoLoading} onclick={() => loadDemoPackage('large')}>Extended sample · 32 PDFs</button>
 					<button type="button" class="neo-button rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700" onclick={openTour}>Take the 60-second tour</button>
 				</div>
-				<p class="mt-3 text-xs text-slate-500">Includes four generated PDFs for a fictitious Malaysian SME. Synthetic test data only.</p>
+				<p class="mt-3 text-xs text-slate-500">Both packages use synthetic data. Start with four PDFs for first-time testing; the optional 32-PDF package takes longer and tests a larger workload, not accuracy by itself.</p>
 			</div>
 			<ol class="grid gap-3 text-sm text-slate-700">
 				<li class="rounded-2xl border border-white/80 bg-white/65 p-4"><span class="mr-3 font-bold text-brand-700">01</span>Load bank, SSM, financial and tax PDFs</li>
