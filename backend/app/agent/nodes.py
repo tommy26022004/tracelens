@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.agent.fallback_reasoning import build_fallback_five_c, build_fallback_summary
+from app.agent.inventory_claims import reconcile_absence_claims, reconcile_latest_ratio_citations
 from app.agent.retrieval import (
     RetrievalBundle,
     context_citations,
@@ -544,6 +545,7 @@ def ratios_node(state: AgentState) -> dict[str, object]:
         compute_financial_ratios(fin, doc_id)
         for fin, doc_id in zip(fin_list, fin_doc_ids, strict=True)
     ]
+    financial_ratios.sort(key=lambda ratio: ratio.period_end, reverse=True)
     package_cash_flow = compute_package_cash_flow(statements)
     financial_trend = compute_financial_trend(fin_list)
     payload = {
@@ -696,7 +698,7 @@ def assess_5c_node(
         financial_ratios=financial_ratios,
         allowed_chunk_ids=prompt_chunk_ids,
         package_evidence=_package_evidence(state),
-        retrieved_evidence=evidence_prompt(retrieval),
+        retrieved_evidence=evidence_prompt(retrieval, text_limit=300),
     )
     errors: list[AgentError] = [
         AgentError(node="assess_5c", message=warning) for warning in retrieval.warnings
@@ -733,14 +735,17 @@ def assess_5c_node(
             )
     invalid = _five_c_invalid_citations(assessment, allowed_set)
     if invalid and not used_fallback:
-        assessment = provider.generate_structured(
-            prompt
-            + "\n\nCORRECTION REQUIRED: The previous response used invalid evidence_chunk_ids: "
-            + ", ".join(invalid)
-            + ". Regenerate the full assessment using only exact ids from Allowed chunk_ids.",
-            FiveCAssessment,
-        )
-        invalid = _five_c_invalid_citations(assessment, allowed_set)
+        try:
+            assessment = provider.generate_structured(
+                prompt
+                + "\n\nCORRECTION REQUIRED: The previous response used invalid evidence_chunk_ids: "
+                + ", ".join(invalid)
+                + ". Regenerate the full assessment using only exact ids from Allowed chunk_ids.",
+                FiveCAssessment,
+            )
+            invalid = _five_c_invalid_citations(assessment, allowed_set)
+        except Exception as error:
+            errors.append(AgentError(node="assess_5c", message=f"Citation correction unavailable; invalid source IDs will be removed: {_brief_error(error)}", recoverable=True))
 
     if invalid:
         _filter_five_c_citations(assessment, allowed_set)
@@ -751,6 +756,19 @@ def assess_5c_node(
                 recoverable=True,
             )
         )
+
+    for dimension in (
+        assessment.character,
+        assessment.capacity,
+        assessment.capital,
+        assessment.collateral,
+        assessment.conditions,
+    ):
+        dimension.reasoning, corrected = reconcile_absence_claims(
+            dimension.reasoning, state.get("package_inventory", {})
+        )
+        if corrected:
+            errors.append(AgentError(node="assess_5c", message="Clarified document availability against the package inventory.", recoverable=True))
 
     citations: list[str] = []
     if not financial_ratios or all(ratio.dsr.value is None for ratio in financial_ratios):
@@ -955,7 +973,7 @@ def summarise_node(
         prompt_chunk_ids,
         financial_ratios=financial_ratios,
         package_evidence=_package_evidence(state),
-        retrieved_evidence=evidence_prompt(summary_retrieval),
+        retrieved_evidence=evidence_prompt(summary_retrieval, text_limit=300),
     )
     errors: list[AgentError] = []
     used_fallback = _all_uploaded_documents_failed(state)
@@ -1005,16 +1023,30 @@ def summarise_node(
     summary.cited_chunk_ids = sorted(cited)
     invalid = sorted(cited - allowed_set)
     if invalid and not used_fallback:
-        summary = provider.generate_structured(
-            prompt
-            + "\n\nCORRECTION REQUIRED: The previous response used invalid citations: "
-            + ", ".join(invalid)
-            + ". Regenerate the full summary using only exact ids from Allowed chunk_ids.",
-            RiskSummary,
-        )
-        summary.headline = normalise_inventory_headline_citations(summary.headline)
-        cited = set(extract_citations(summary.headline) + extract_citations(summary.body))
-        invalid = sorted(cited - allowed_set)
+        try:
+            summary = provider.generate_structured(
+                prompt
+                + "\n\nCORRECTION REQUIRED: The previous response used invalid citations: "
+                + ", ".join(invalid)
+                + ". Regenerate the full summary using only exact ids from Allowed chunk_ids.",
+                RiskSummary,
+            )
+            summary.headline = normalise_inventory_headline_citations(summary.headline)
+            cited = set(extract_citations(summary.headline) + extract_citations(summary.body))
+            invalid = sorted(cited - allowed_set)
+        except Exception as error:
+            errors.append(AgentError(node="summarise", message=f"Citation correction unavailable; using a rule-based summary: {_brief_error(error)}", recoverable=True))
+
+    summary.headline, corrected_headline = reconcile_absence_claims(summary.headline, state.get("package_inventory", {}))
+    summary.body, corrected_body = reconcile_absence_claims(summary.body, state.get("package_inventory", {}))
+    summary.headline, corrected_latest_headline = reconcile_latest_ratio_citations(summary.headline, financial_ratios, allowed_chunk_ids)
+    summary.body, corrected_latest_body = reconcile_latest_ratio_citations(summary.body, financial_ratios, allowed_chunk_ids)
+    if corrected_latest_headline or corrected_latest_body:
+        errors.append(AgentError(node="summarise", message="Corrected a latest-year ratio citation against the audited financial periods.", recoverable=True))
+    if corrected_headline or corrected_body:
+        errors.append(AgentError(node="summarise", message="Corrected an unsupported document-absence claim against the package inventory.", recoverable=True))
+    cited = set(extract_citations(summary.headline) + extract_citations(summary.body))
+    invalid = sorted(cited - allowed_set)
 
     if has_unsupported_critical_label(summary, inconsistencies):
         summary = build_fallback_summary(

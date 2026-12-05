@@ -198,6 +198,16 @@ def test_evidence_prompt_omits_retrieval_audit_metadata():
     assert "selected_chunk_ids" not in prompt
     assert "embedding_space" not in prompt
 
+    compact = evidence_prompt(bundle, text_limit=20)
+    compact_payload = json.loads(
+        compact.split("BEGIN RETRIEVED EVIDENCE JSON\n", 1)[1].split(
+            "\nEND RETRIEVED EVIDENCE JSON", 1
+        )[0]
+    )
+    assert compact_payload["evidence"][0]["chunk_id"] == chunk.chunk_id
+    assert compact_payload["evidence"][0]["text"] == chunk.text[:20]
+    assert bundle.evidence[0].text == chunk.text
+
 
 def test_supporting_only_fact_reaches_both_prompts_and_citations(tmp_path):
     pdf = tmp_path / "facility_statement.pdf"

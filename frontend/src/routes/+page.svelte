@@ -4,6 +4,7 @@
     import { buildReadinessActions } from '$lib/readinessAdvisor';
     import { buildReviewReport, type VerificationRecord, type VerificationEvent } from '$lib/reviewReport';
     import { createDemoPackage } from '$lib/demoPackage';
+    import { analysisLimitations } from '$lib/analysisLimitations';
     import { createLargeDemoPackage } from '$lib/largeDemoPackage';
     import { apiUrl } from '$lib/http';
     import { onMount } from 'svelte';
@@ -134,6 +135,7 @@
 	let analysing = $state(false);
     let result: AnalysisResponse | null = $state(null);
     const references = $derived.by(() => result?.citation_sources ?? {});
+    const runLimitations = $derived(result ? analysisLimitations(result) : []);
     const readinessActions = $derived(result ? buildReadinessActions(result) : []);
 	let analyseError: string | null = $state(null);
 	let uploadNotice: string | null = $state(null);
@@ -554,6 +556,13 @@
 				<p class="mt-1 text-sm text-slate-600">Processing completion does not verify the conclusions.</p>
 			</div>
 		</div>
+		{#if runLimitations.length > 0}
+			<div class="rounded-xl border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">
+				<p class="font-semibold">Analysis completed with limitations — manual review required</p>
+				<ul class="mt-2 list-disc space-y-1 pl-5">{#each runLimitations as limitation}<li>{limitation}</li>{/each}</ul>
+				<button type="button" class="mt-3 font-semibold underline" onclick={() => selectView('evidence')}>Inspect supporting evidence</button>
+			</div>
+		{/if}
 		{#if ocrEntries.length > 0}
 			<div class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="alert">
 				<p class="font-semibold">Image-only PDF detected — OCR is required but is not currently supported.</p>

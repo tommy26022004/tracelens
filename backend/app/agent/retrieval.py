@@ -235,7 +235,7 @@ def retrieve_evidence(state: AgentState, store: VectorStore) -> RetrievalBundle:
     return bundle
 
 
-def evidence_prompt(bundle: RetrievalBundle) -> str:
+def evidence_prompt(bundle: RetrievalBundle, *, text_limit: int | None = None) -> str:
     payload = {
         "status": bundle.status,
         "topics": {record.topic: record.status for record in bundle.queries},
@@ -245,7 +245,8 @@ def evidence_prompt(bundle: RetrievalBundle) -> str:
                 "document_kind": item.document_kind,
                 "filename": item.filename,
                 "pages": item.pages,
-                "text": item.text,
+                "text": item.text[:text_limit] if text_limit is not None else item.text,
+                "truncated": item.truncated or (text_limit is not None and len(item.text) > text_limit),
                 "evidence_type": item.evidence_type,
             }
             for item in bundle.evidence

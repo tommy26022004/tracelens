@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.agent import nodes
+from app.explainability.summary import RiskSummary
 from app.ingestion.synthetic import GeneratorConfig, generate
 from tests.test_agent_full_graph import FakeLLM, FakeVectorStore, UnavailableLLM
 
@@ -67,3 +68,34 @@ def test_fallback_preserves_uncited_inventory_findings_and_deduplicated_totals(t
 def test_assessment_requires_prior_node_outputs():
     with pytest.raises(ValueError, match="validation and ratios"):
         nodes.assess_5c_node({}, llm=FakeLLM())
+
+
+def test_citation_retry_failure_keeps_analysis_recoverable(tmp_path):
+    state = _validated_state(tmp_path)
+
+    class InvalidFiveC(FakeLLM):
+        def generate_structured(self, prompt, schema):
+            if self.calls:
+                raise RuntimeError("Provider limit")
+            answer = super().generate_structured(prompt, schema)
+            answer.character.evidence_chunk_ids = ["unknown:page:0"]
+            return answer
+
+    assessment = nodes.assess_5c_node(state, llm=InvalidFiveC(), store=FakeVectorStore())
+    assert assessment["five_c"]["character"]["evidence_chunk_ids"] == []
+    assert any("Citation correction unavailable" in error.message for error in assessment["errors"])
+
+    state.update(nodes.assess_5c_node(state, llm=FakeLLM(), store=FakeVectorStore()))
+
+    class InvalidSummary(FakeLLM):
+        def generate_structured(self, prompt, schema):
+            if self.calls:
+                raise RuntimeError("Provider limit")
+            answer = super().generate_structured(prompt, schema)
+            if schema is RiskSummary:
+                answer.body += " Unsupported claim [unknown:page:0]."
+            return answer
+
+    summary = nodes.summarise_node(state, llm=InvalidSummary())
+    assert "unknown:page:0" not in summary["risk_summary"]
+    assert any("Citation correction unavailable" in error.message for error in summary["errors"])

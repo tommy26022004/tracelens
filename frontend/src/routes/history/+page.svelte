@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import type { AnalysisResponse } from '$lib/types';
+    import { analysisLimitations } from '$lib/analysisLimitations';
     import { assessmentParagraphs } from '$lib/assessmentText';
     import { linkedFollowUps } from '$lib/historyLinks';
     import { apiUrl } from '$lib/http';
@@ -270,6 +271,9 @@
                     <section class="mt-4 space-y-4 rounded-lg border border-slate-300 p-4">
                         <h4 class="font-semibold">Original result — not recalculated</h4>
                         <p class="text-sm text-amber-900">This snapshot may contain known errors. Follow-up records do not overwrite it. Source IDs below are preserved as recorded.</p>
+                        {#if analysisLimitations(snapshot).length > 0}
+                            <div class="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950" role="alert"><p class="font-semibold">Saved analysis has limitations — manual review required</p><ul class="mt-2 list-disc pl-5">{#each analysisLimitations(snapshot) as limitation}<li>{limitation}</li>{/each}</ul></div>
+                        {/if}
                         {#if snapshot.risk_summary}
                             <p class="text-sm font-semibold">{snapshot.risk_summary.headline}</p>
                             <details><summary class="text-sm font-semibold">Saved narrative</summary>

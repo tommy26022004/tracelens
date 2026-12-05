@@ -53,7 +53,7 @@ def build_fallback_five_c(
     capital_rating = Rating.INSUFFICIENT_DATA
     capital_reason = "Audited financial ratios were not available to assess the capital cushion."
     if financial_ratios:
-        latest = financial_ratios[0]
+        latest = max(financial_ratios, key=lambda ratio: ratio.period_end)
         healthy = latest.debt_to_equity.band in {RatioBand.HEALTHY, RatioBand.ACCEPTABLE}
         capital_rating = Rating.STRONG if healthy else Rating.WEAK
         capital_reason = (
@@ -124,8 +124,10 @@ def build_fallback_summary(
     bank_citation = _first_allowed(
         [f"{metric.document_id}:summary:0" for metric in metrics], allowed
     )
-    financial_citation = _first_allowed(
-        [f"{ratio.document_id}:period:0" for ratio in financial_ratios], allowed
+    latest_ratio = max(financial_ratios, key=lambda ratio: ratio.period_end) if financial_ratios else None
+    financial_citation = (
+        _first_allowed([f"{latest_ratio.document_id}:period:0"], allowed)
+        if latest_ratio else ""
     )
     fallback_citation = bank_citation or financial_citation or next(iter(allowed), "")
     total_credits, total_debits, total_net = _cash_totals(metrics, package_cash_flow)
@@ -194,7 +196,7 @@ def build_fallback_summary(
             f"RM {total_net:,.2f} {bank_sources}."
         )
     if financial_ratios and financial_citation:
-        latest = financial_ratios[0]
+        latest = latest_ratio
         paragraphs.append(
             f"The latest audited current ratio is {latest.current_ratio.value} and debt-to-equity "
             f"is {latest.debt_to_equity.value} [{financial_citation}]."
