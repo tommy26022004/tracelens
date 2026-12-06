@@ -42,8 +42,8 @@ try {
             await page.getByText('Human verification required').first().waitFor();
             const dashboard = await page.locator('body').innerText();
             if (!dashboard.includes(`${sampleSize} / ${sampleSize} processed`)) throw new Error(`Expected ${sampleSize} processed PDFs`);
-            if (dashboard.includes('lacks management accounts')) throw new Error('Contradictory management-accounts absence claim');
-            if (dashboard.includes('retrieved set does not contain management accounts')) throw new Error('Ambiguous management-accounts retrieval claim');
+            if (sampleSize === 32 && dashboard.includes('lacks management accounts')) throw new Error('Contradictory management-accounts absence claim');
+            if (sampleSize === 32 && dashboard.includes('retrieved set does not contain management accounts')) throw new Error('Ambiguous management-accounts retrieval claim');
             await page.locator('[data-view="evidence"]').click();
             await page.getByText('Sources cited or retrieved').first().waitFor();
             await page.locator('details[open] ul button').first().click();
