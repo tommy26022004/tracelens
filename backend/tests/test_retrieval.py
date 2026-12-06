@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
-from app.agent.nodes import summarise_node
-from app.agent.retrieval import context_citations, evidence_prompt, retrieve_evidence
+from app.agent.nodes import _summary_retrieval, summarise_node
+from app.agent.retrieval import EvidenceItem, QueryRecord, RetrievalBundle, context_citations, evidence_prompt, retrieve_evidence
 from app.api import applications, documents
 from app.core.config import settings
 from app.core.embeddings import LocalHashEmbeddings
@@ -17,6 +17,45 @@ from app.ingestion.store import RetrievalHit, VectorStore
 from app.main import app
 from app.ratios.five_c import FiveCAssessment
 from tests.test_agent_full_graph import FakeLLM, _compile
+
+
+def test_summary_prompt_uses_one_supporting_excerpt_per_topic() -> None:
+    kinds = {
+        "facility-1": "facility_statement",
+        "facility-2": "facility_statement",
+        "management-1": "management_accounts",
+        "bank-1": "bank_statement",
+    }
+    evidence = [
+        EvidenceItem(
+            chunk_id=chunk_id,
+            document_id=chunk_id,
+            document_kind=kind,
+            filename=f"{chunk_id}.pdf",
+            pages=[1],
+            score=0.5,
+            text="Synthetic evidence",
+            evidence_type="source",
+        )
+        for chunk_id, kind in kinds.items()
+    ]
+    bundle = RetrievalBundle(
+        application_id="app-a",
+        embedding_space="local",
+        queries=[
+            QueryRecord(topic="collateral", query="security", document_kinds=["facility_statement"], selected_chunk_ids=["facility-1", "facility-2"]),
+            QueryRecord(topic="conditions", query="concentration", document_kinds=["management_accounts"], selected_chunk_ids=["management-1"]),
+            QueryRecord(topic="capacity", query="bank", document_kinds=["bank_statement"], selected_chunk_ids=["bank-1"]),
+        ],
+        evidence=evidence,
+    )
+
+    compact = _summary_retrieval(bundle)
+
+    assert [item.chunk_id for item in compact.evidence] == ["facility-1", "management-1"]
+    preferred = _summary_retrieval(bundle, ["facility-2"])
+    assert [item.chunk_id for item in preferred.evidence] == ["facility-2", "management-1"]
+    assert len(bundle.evidence) == 4
 
 
 def _chunk(

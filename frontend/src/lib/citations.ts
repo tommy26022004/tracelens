@@ -18,7 +18,7 @@ export function citationTitle(chunkId: string, references: Record<string, Citati
     const pages = reference.pages.length
         ? `${reference.pages.length > 1 ? 'pp.' : 'p.'} ${reference.pages.join(', ')}`
         : 'page reference unavailable';
-    return `${reference.filename} · ${pages}`;
+    return `${reference.label ? `${reference.label} · ` : ''}${reference.filename} · ${pages}`;
 }
 
 export function citationLabel(chunkId: string, references: Record<string, CitationReference>): string {

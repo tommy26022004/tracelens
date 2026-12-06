@@ -20,6 +20,14 @@ packages measure workload handling, grouping, failure isolation and scalability.
 The package covers two bank accounts, twelve calendar months and three financial
 years. The secondary collection account contains six monthly statements.
 
+The extended demonstration package is specification version 2.0. Its 32 PDFs
+replace the earlier fixture; the quick four-PDF sample remains a separate,
+active option. FY2023–FY2025 audited comparisons and tax figures reconcile,
+and the quarterly management accounts, facility statements and cash-flow
+forecast contain distinct reviewable content instead of filler pages. Earlier
+analysis runs and screenshots describe the previous fixture and should not be
+treated as validation results for version 2.0.
+
 ## Acceptance criteria
 
 - 30–45 PDF files and 250–500 pages per application.

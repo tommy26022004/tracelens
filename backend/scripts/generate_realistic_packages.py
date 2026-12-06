@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pymupdf
 from pydantic import BaseModel
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = BACKEND_ROOT.parent
@@ -37,13 +35,7 @@ from app.ingestion.package_manifest import (  # noqa: E402
     RealisticPackageManifest,
     default_realistic_package_manifest,
 )
-from app.ingestion.pdf_layout import (  # noqa: E402
-    LEFT,
-    draw_page_frame,
-    draw_section,
-    draw_table,
-    draw_title,
-)
+from app.ingestion.supporting_synthetic import render_supporting_document  # noqa: E402
 from app.ingestion.ssm_synthetic import (  # noqa: E402
     SSMGeneratorConfig,
     build_ssm,
@@ -91,9 +83,15 @@ def _coherent_for_year(
         tax_company_name=profile.company_name,
         registration_number=profile.registration_number,
         tax_reference_number=profile.tax_reference_number,
+        incorporation_date=profile.incorporation_date,
+        audit_date=date(year + 1, 3, 20),
         financial_year_end=date(year, 12, 31),
         revenue=period.revenue,
-        prior_revenue=money(period.revenue / Decimal("1.10")),
+        prior_revenue=(
+            profile.snapshot(year - 1).financial_period.revenue
+            if any(snapshot.year == year - 1 for snapshot in profile.years)
+            else money(period.revenue / Decimal("1.10"))
+        ),
         cost_of_sales=money(base.cost_of_sales * scale),
         salaries=money(base.salaries * scale),
         rental_expense=money(base.rental_expense * scale),
@@ -124,43 +122,6 @@ def _write_ground_truth(path: Path, model: BaseModel) -> None:
     path.with_suffix(".ground_truth.json").write_text(
         model.model_dump_json(indent=2), encoding="utf-8"
     )
-
-
-def _render_supporting_document(
-    output_path: Path,
-    company_name: str,
-    title: str,
-    page_count: int,
-    year: int,
-) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    pdf = canvas.Canvas(str(output_path), pagesize=A4)
-    for page_number in range(1, page_count + 1):
-        draw_page_frame(pdf, company_name, title, page_number, page_count)
-        y = draw_title(pdf, title.upper(), f"Reporting year {year}")
-        y = draw_section(pdf, f"SECTION {page_number:02d}", y)
-        rows = [
-            (
-                f"Supporting item {index:02d}",
-                f"RM {Decimal(150000 + page_number * 5000) / Decimal(index + 1):,.2f}",
-                f"Reference {year}-{page_number:02d}-{index:02d}",
-            )
-            for index in range(1, 14)
-        ]
-        draw_table(
-            pdf,
-            ("Description", "Amount", "Reference"),
-            rows,
-            (230, 115, 147),
-            y,
-            27,
-            ("left", "right", "left"),
-            8,
-        )
-        pdf.setFont("Helvetica", 8)
-        pdf.drawString(LEFT, 58, "Synthetic supporting document for workload evaluation.")
-        pdf.showPage()
-    pdf.save()
 
 
 def generate_realistic_package(
@@ -221,8 +182,13 @@ def generate_realistic_package(
 
     for year in manifest.financial_years:
         year_profile = _coherent_for_year(profile, year)
+        prior_period = (
+            profile.snapshot(year - 1).financial_period
+            if any(snapshot.year == year - 1 for snapshot in profile.years)
+            else year_profile.prior_period()
+        )
         financials = build_financials(FinancialsGeneratorConfig(), year_profile).model_copy(
-            update={"page_count": 40}
+            update={"periods": [profile.snapshot(year).financial_period, prior_period], "page_count": 40}
         )
         relative_path = Path("audited") / f"audited_financials_{year}.pdf"
         pdf_path = output_dir / relative_path
@@ -298,7 +264,7 @@ def generate_realistic_package(
         for index in range(1, file_count + 1):
             relative_path = Path(folder) / f"{kind.value}_{index:02d}.pdf"
             pdf_path = output_dir / relative_path
-            _render_supporting_document(pdf_path, profile.company_name, title, pages, 2025)
+            render_supporting_document(pdf_path, profile, kind, index, pages, title)
             documents.append(
                 GeneratedPackageDocument(
                     relative_path=relative_path.as_posix(),

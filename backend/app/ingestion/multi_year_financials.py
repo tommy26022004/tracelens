@@ -132,7 +132,10 @@ def _scaled_period(base: FinancialPeriod, year: int, scale: Decimal) -> Financia
 def build_default_multi_year_financials(
     base: CoherentFinancials | None = None,
 ) -> MultiYearCoherentFinancials:
-    base = base or CoherentFinancials()
+    base = base or CoherentFinancials().with_changes(
+        incorporation_date=date(2022, 1, 15),
+        registration_number="202201000123 (1500123-X)",
+    )
     current = base.current_period()
     scales = {2023: Decimal("0.78"), 2024: Decimal("0.89"), 2025: Decimal("1.00")}
     snapshots = []

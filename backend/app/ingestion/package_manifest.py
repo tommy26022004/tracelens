@@ -108,8 +108,9 @@ class RealisticPackageManifest(BaseModel):
 
 def default_realistic_package_manifest() -> RealisticPackageManifest:
     return RealisticPackageManifest(
+        specification_version="2.0",
         package_id="realistic_01",
-        title="Healthy multi-account, multi-year SME package",
+        title="Coherent multi-account SME package with supporting evidence",
         company_name="ACME TRADING SDN BHD",
         account_ids=["operating_account", "collection_account"],
         financial_years=[2023, 2024, 2025],

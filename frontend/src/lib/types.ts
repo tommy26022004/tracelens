@@ -143,6 +143,7 @@ export interface CitationReference {
     document_id: string;
     filename: string;
     pages: number[];
+    label?: string;
 }
 
 export interface SourceLocation {

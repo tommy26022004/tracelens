@@ -12,6 +12,7 @@ chunk_ids not present in the input.
 from __future__ import annotations
 
 import re
+from decimal import Decimal, InvalidOperation
 
 from pydantic import BaseModel, Field
 
@@ -144,6 +145,17 @@ Rules:
    Organise them in this order: document scope, observed financial facts,
    provisional assessment, and limitations. Do not repeat the same metrics.
    Prefer a concise overview and notable trends to a month-by-month recital.
+   Do not calculate CAGR or invent derived metrics. Report only supplied ratios;
+   do not call them healthy or imply that they establish repayment capacity.
+   Describe all security forms named in the 5C collateral reasoning, and do not
+   call a repayment schedule absent when facility documents are supplied.
+   Facility statements may contain projected repayment terms. Say verified
+   historical repayment obligations remain unavailable for DSR; never say
+   no repayment schedule is present or that all schedules are missing.
+   For a multi-statement package, do not state annual bank totals from one
+   monthly citation. Prefer a single cited monthly example over an uncited
+   aggregate claim.
+   A concentration figure from one quarter is not the maximum across all quarters.
    Cite all sources needed for an aggregate claim and avoid duplicate ids
    within the same citation group.
 
@@ -167,7 +179,14 @@ Package totals, coverage and document identity:
 
 {retrieved_evidence}
 
-Return a RiskSummary object."""
+Final wording check: do not state that a repayment schedule is absent, missing,
+or not supplied. The facility documents may contain projected terms; only actual
+historical debt-service obligations remain unverified for DSR. Do not infer an
+annual bank total from one monthly statement.
+
+Keep the body under 180 words and the headline under 25 words. Cite only the most
+relevant source for each claim; put remaining source IDs in cited_chunk_ids only
+when actually used. Return all four RiskSummary fields as valid JSON."""
 
 
 def _representative_metrics(
@@ -192,6 +211,49 @@ def extract_citations(text: str) -> list[str]:
             if token and token.upper() not in NON_CITATION_LABELS:
                 found.append(token)
     return found
+
+
+def remove_unsupported_bank_totals(
+    text: str, package_cash_flow: dict, bank_citation_ids: set[str]
+) -> tuple[str, bool]:
+    if len(bank_citation_ids) < 2:
+        return text, False
+
+    try:
+        net_change = Decimal(str(package_cash_flow["net_cash_change"]))
+        total_credits = sum(
+            (Decimal(str(value)) for value in package_cash_flow.get("monthly_credits", {}).values()),
+            Decimal(0),
+        )
+        total_debits = sum(
+            (Decimal(str(value)) for value in package_cash_flow.get("monthly_debits", {}).values()),
+            Decimal(0),
+        )
+    except (KeyError, InvalidOperation, TypeError):
+        return text, False
+
+    amount_patterns = (
+        (net_change, r"\b(?:net\s+cash|cash\s+(?:increase|change|movement))\b"),
+        (total_credits, r"\b(?:total|aggregate|annual|yearly)\s+(?:bank\s+)?(?:credits|inflows)\b"),
+        (total_debits, r"\b(?:total|aggregate|annual|yearly)\s+(?:bank\s+)?(?:debits|outflows)\b"),
+    )
+    parts = re.split(r"(?<=[.!?])(\s+)", text)
+    changed = False
+    for index in range(0, len(parts), 2):
+        sentence = parts[index]
+        if not sentence or bank_citation_ids.issubset(extract_citations(sentence)):
+            continue
+        for amount, context_pattern in amount_patterns:
+            if not amount or not re.search(context_pattern, sentence, re.I):
+                continue
+            formatted = {f"{amount:,.2f}"}
+            if amount == amount.to_integral_value():
+                formatted.add(f"{amount:,.0f}")
+            if any(re.search(rf"(?<!\d){re.escape(value)}(?!\d)", sentence) for value in formatted):
+                parts[index] = ""
+                changed = True
+                break
+    return re.sub(r"\n{3,}", "\n\n", "".join(parts)).strip(), changed
 
 
 def normalise_inventory_headline_citations(text: str) -> str:

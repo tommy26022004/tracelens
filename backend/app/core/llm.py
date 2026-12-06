@@ -19,7 +19,7 @@ from time import sleep
 from typing import Any, Protocol, TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
 
@@ -82,12 +82,18 @@ class GroqLLM:
     def __init__(
         self,
         api_key: str | None = None,
+        secondary_api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
         client: httpx.Client | None = None,
         sleep_fn: Callable[[float], None] = sleep,
     ) -> None:
         self._api_key = api_key or settings.groq_api_key
+        self._secondary_api_key = (
+            secondary_api_key
+            if secondary_api_key is not None
+            else settings.groq_api_key_secondary if api_key is None else ""
+        )
         self._model = model or settings.groq_model
         self._base_url = (base_url or settings.groq_base_url).rstrip("/")
         self._client = client
@@ -115,8 +121,14 @@ class GroqLLM:
             **options,
         }
         response: httpx.Response | None = None
+        active_api_key = self._api_key
+        switched_to_secondary = False
         for attempt in range(4):
-            response = self._ensure_client().post("/chat/completions", json=request)
+            response = self._ensure_client().post(
+                "/chat/completions",
+                json=request,
+                headers={"Authorization": f"Bearer {active_api_key}"},
+            )
             retryable_rate_limit = response.status_code == 429
             if response.status_code == 413:
                 try:
@@ -130,7 +142,19 @@ class GroqLLM:
                     detail = str(response.json().get("error", {}).get("message", "")).lower()
                 except (AttributeError, ValueError):
                     detail = response.text.lower()
-                retryable_generation = "failed to generate json" in detail
+                retryable_generation = (
+                    "failed to generate json" in detail
+                    or "failed to validate json" in detail
+                )
+            if (
+                retryable_rate_limit
+                and not switched_to_secondary
+                and self._secondary_api_key
+                and self._secondary_api_key != active_api_key
+            ):
+                active_api_key = self._secondary_api_key
+                switched_to_secondary = True
+                continue
             if not (retryable_rate_limit or retryable_generation) or attempt == 3:
                 break
             retry_after = response.headers.get("retry-after")
@@ -183,10 +207,27 @@ class GroqLLM:
                 temperature=0.0,
             )
         except RuntimeError as error:
-            if "failed to generate json" not in str(error).lower():
+            if not any(
+                phrase in str(error).lower()
+                for phrase in ("failed to generate json", "failed to validate json")
+            ):
                 raise
             content = self._chat_completion(structured_prompt, temperature=0.0)
-        return schema.model_validate_json(content)
+        try:
+            return schema.model_validate_json(content)
+        except ValidationError as error:
+            failed_fields = ", ".join(
+                ".".join(str(part) for part in issue["loc"]) or issue["type"]
+                for issue in error.errors()[:5]
+            )
+            corrected = self._chat_completion(
+                structured_prompt
+                + "\n\nThe previous JSON response failed schema validation. "
+                + f"Check these fields: {failed_fields}. Regenerate the entire object with all required fields.",
+                response_format={"type": "json_object"},
+                temperature=0.0,
+            )
+            return schema.model_validate_json(corrected)
 
 
 _default_provider: LLMProvider | None = None

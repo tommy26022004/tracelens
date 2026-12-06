@@ -85,3 +85,19 @@ def test_corrupt_record_is_not_silently_hidden(client):
     directory.mkdir(parents=True)
     (directory / "broken.json").write_text("{", encoding="utf-8")
     assert client.get("/api/history").status_code == 503
+
+
+def test_history_list_exposes_saved_limitations_without_full_snapshot(client):
+    history.save_record({
+        "category": "analysis", "status": "completed", "title": "Test run",
+        "result": {
+            "errors": [
+                {"message": "used deterministic 5C fallback"},
+                {"message": "used deterministic summary fallback"},
+            ],
+            "retrieval": {"status": "partial"},
+        },
+    })
+    listed = client.get("/api/history").json()["items"][0]
+    assert listed["analysis_flags"] == ["5C fallback", "Summary fallback", "Partial retrieval"]
+    assert "result" not in listed

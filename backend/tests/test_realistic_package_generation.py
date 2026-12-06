@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -48,3 +49,34 @@ def test_core_documents_remain_extractable(realistic_package: Path) -> None:
     assert financials.page_count == 40
     assert ssm.page_count == 25
     assert tax.page_count == 20
+    assert ssm.incorporation_date.year < 2023
+
+
+def test_financial_comparatives_match_prior_reports(realistic_package: Path) -> None:
+    reports = {
+        year: extract_audited_financials(
+            parse_pdf(realistic_package / f"audited/audited_financials_{year}.pdf")
+        )
+        for year in (2023, 2024, 2025)
+    }
+    for year in (2024, 2025):
+        current = reports[year - 1].periods[0]
+        comparative = reports[year].periods[1]
+        assert comparative.period_end == current.period_end
+        for field in ("revenue", "ebit", "net_profit", "cash_from_operations"):
+            assert getattr(comparative, field) == getattr(current, field)
+
+
+def test_supporting_documents_have_distinct_relevant_content(realistic_package: Path) -> None:
+    paths = sorted(
+        path for folder in ("facilities", "management_accounts", "forecast")
+        for path in (realistic_package / folder).glob("*.pdf")
+    )
+    texts = {path.name: "\n".join(page.text for page in parse_pdf(path)) for path in paths}
+    assert len(texts) == 7
+    assert len({hashlib.sha256(text.encode()).hexdigest() for text in texts.values()}) == 7
+    assert all("Supporting item 01" not in text for text in texts.values())
+    assert all("collateral" in texts[f"facility_statement_0{index}.pdf"].lower() for index in (1, 2))
+    assert "Machinery charge" in parse_pdf(realistic_package / "facilities/facility_statement_01.pdf")[0].text
+    assert all("customer concentration" in texts[f"management_accounts_0{index}.pdf"].lower() for index in range(1, 5))
+    assert "Projected customer receipts" in texts["cash_flow_forecast_01.pdf"]

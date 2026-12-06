@@ -17,6 +17,20 @@ def reconcile_absence_claims(text: str, inventory: dict) -> tuple[str, bool]:
     parts = re.split(r"(?<=[.!?])(\s+)", text)
     for index in range(0, len(parts), 2):
         sentence = parts[index]
+        if counts.get("facility_statement", 0) and counts.get("management_accounts", 0) and re.search(
+            r"\bcollateral\s+and\s+conditions?\s+documents?\s+(?:are\s+)?missing\b",
+            sentence,
+            re.I,
+        ):
+            parts[index] = re.sub(
+                r"\bcollateral\s+and\s+conditions?\s+documents?\s+(?:are\s+)?missing\b",
+                "the package includes facility statements and management accounts, but collateral and conditions content remains unverified",
+                sentence,
+                count=1,
+                flags=re.I,
+            )
+            changed = True
+            continue
         for kind in present_kinds:
             label = kind.replace("_", " ")
             escaped = re.escape(label)
@@ -46,6 +60,52 @@ def reconcile_absence_claims(text: str, inventory: dict) -> tuple[str, bool]:
                 changed = True
                 break
     return "".join(parts), changed
+
+
+def reconcile_unverified_schedule_claims(text: str) -> tuple[str, bool]:
+    parts = re.split(r"(?<=[.!?])(\s+)", text)
+    changed = False
+    for index in range(0, len(parts), 2):
+        sentence = parts[index]
+        schedule_mentioned = re.search(
+            r"\b(?:debt[-\u2010-\u2015 ]service|repayment)\s+schedules?\b", sentence, re.I
+        )
+        if schedule_mentioned and re.search(
+            r"\b(?:verified|actual|historical)\s+$", sentence[:schedule_mentioned.start()], re.I
+        ):
+            continue
+        absence_claim = re.search(
+            r"\b(?:absent|missing|not\s+(?:provided|supplied|included|available))\b",
+            sentence, re.I,
+        ) or re.search(
+            r"\bno\s+(?:debt[-\u2010-\u2015 ]service|repayment)\s+schedules?\b",
+            sentence, re.I,
+        )
+        if schedule_mentioned and absence_claim:
+            parts[index] = (
+                "A verified repayment schedule was not identified in the structured evidence; "
+                "inspect the original facility documents before concluding it is absent."
+            )
+            changed = True
+    return "".join(parts), changed
+
+
+def reconcile_review_checks(checks: list[str], inventory: dict) -> list[str]:
+    counts = inventory.get("documents_by_kind") or {}
+    updated: list[str] = []
+    for check in checks:
+        if counts.get("management_accounts", 0) and re.search(
+            r"\b(?:request|obtain)\s+management accounts\b", check, re.I
+        ):
+            check = re.sub(
+                r"\b(?:request|obtain)\s+management accounts\b",
+                "Review the supplied management accounts",
+                check,
+                count=1,
+                flags=re.I,
+            )
+        updated.append(check)
+    return updated
 
 
 def reconcile_latest_ratio_citations(

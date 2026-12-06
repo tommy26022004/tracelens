@@ -27,16 +27,12 @@ def build_fallback_five_c(
         [f"{ratio.document_id}:period:0" for ratio in financial_ratios[:3]], allowed
     )
     has_critical = any(item.severity is Severity.CRITICAL for item in inconsistencies)
-    has_warning = any(item.severity is Severity.WARNING for item in inconsistencies)
     _, _, total_net_change = _cash_totals(metrics, package_cash_flow)
 
-    character_rating = (
-        Rating.WEAK if has_critical else Rating.ADEQUATE if has_warning else Rating.STRONG
-    )
+    character_rating = Rating.INSUFFICIENT_DATA
     character_reason = (
-        "Critical document inconsistencies require clarification before character can be relied upon."
-        if has_critical
-        else "Transaction activity is regular and no critical document inconsistency was detected."
+        "Bank activity and the absence of detected inconsistencies do not establish borrower character. "
+        "Verify director and credit history independently."
     )
 
     capacity_rating = Rating.INSUFFICIENT_DATA

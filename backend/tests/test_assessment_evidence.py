@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.agent import nodes
-from app.explainability.summary import RiskSummary
+from app.explainability.summary import RiskSummary, remove_unsupported_bank_totals
 from app.ingestion.synthetic import GeneratorConfig, generate
 from tests.test_agent_full_graph import FakeLLM, FakeVectorStore, UnavailableLLM
 
@@ -17,6 +17,59 @@ def _validated_state(tmp_path: Path) -> dict:
     state.update(nodes.validate_node(state))
     state.update(nodes.ratios_node(state))
     return state
+
+
+def test_package_bank_total_requires_all_statement_citations() -> None:
+    cash_flow = {
+        "net_cash_change": "324000.00",
+        "monthly_credits": {"2025-01": "150000", "2025-02": "150000"},
+        "monthly_debits": {"2025-01": "123000", "2025-02": "123000"},
+    }
+    bank_ids = {"jan:summary:0", "feb:summary:0"}
+    text = (
+        "Net cash increase was RM324,000 for the year [jan:summary:0].\n\n"
+        "The current ratio was 2.06 [fin:period:0]."
+    )
+
+    corrected, changed = remove_unsupported_bank_totals(text, cash_flow, bank_ids)
+    assert changed
+    assert "324,000" not in corrected
+    assert "current ratio" in corrected
+
+    supported = "Net cash increase was RM324,000 [jan:summary:0][feb:summary:0]."
+    assert remove_unsupported_bank_totals(supported, cash_flow, bank_ids) == (supported, False)
+    monthly = "January net cash increase was RM27,000 [jan:summary:0]."
+    assert remove_unsupported_bank_totals(monthly, cash_flow, bank_ids) == (monthly, False)
+    total_credits = "Total credits were RM300,000 [jan:summary:0]."
+    assert remove_unsupported_bank_totals(total_credits, cash_flow, bank_ids)[1]
+
+
+def test_summary_removes_bank_total_with_one_monthly_source(tmp_path: Path) -> None:
+    state = _validated_state(tmp_path)
+    bank_ids = [
+        f"{metric['document_id']}:summary:0"
+        for metric in state["ratios"]["bank_statement_metrics"]
+    ]
+    assert len(set(bank_ids)) == 2
+    amount = float(state["ratios"]["package_cash_flow"]["net_cash_change"])
+
+    class UnsupportedBankTotal(FakeLLM):
+        def generate_structured(self, prompt, schema):
+            answer = super().generate_structured(prompt, schema)
+            if schema is RiskSummary:
+                answer.body = (
+                    f"Package net cash change was RM{amount:,.2f} [{bank_ids[0]}]. "
+                    "Verify monthly sources."
+                )
+            return answer
+
+    state.update(nodes.assess_5c_node(state, llm=FakeLLM(), store=FakeVectorStore()))
+    result = nodes.summarise_node(state, llm=UnsupportedBankTotal())
+    summary = json.loads(result["risk_summary"])
+
+    assert f"{amount:,.2f}" not in summary["body"]
+    assert "Verify monthly sources" in summary["body"]
+    assert any("package-wide bank total" in error.message for error in result["errors"])
 
 
 def test_final_nodes_consume_canonical_results_without_recomputation(tmp_path, monkeypatch):

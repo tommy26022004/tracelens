@@ -243,7 +243,6 @@ def evidence_prompt(bundle: RetrievalBundle, *, text_limit: int | None = None) -
             {
                 "chunk_id": item.chunk_id,
                 "document_kind": item.document_kind,
-                "filename": item.filename,
                 "pages": item.pages,
                 "text": item.text[:text_limit] if text_limit is not None else item.text,
                 "truncated": item.truncated or (text_limit is not None and len(item.text) > text_limit),
@@ -267,7 +266,7 @@ For each supporting-document topic with relevant evidence, mention the material
 finding with its page chunk ID, or explain why the excerpt is insufficient.
 BEGIN RETRIEVED EVIDENCE JSON
 """
-        + json.dumps(payload, ensure_ascii=False)
+        + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         + "\nEND RETRIEVED EVIDENCE JSON"
     )
 

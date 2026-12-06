@@ -68,7 +68,7 @@ def generate_benchmark_packages(output_root: Path) -> list[tuple[Path, list[str]
         (
             "realistic_01",
             build_default_multi_year_financials(),
-            _manifest("realistic_01", "Healthy complete workload", []),
+            _manifest("realistic_01", "Complete coherent workload", []),
         ),
         (
             "realistic_02",

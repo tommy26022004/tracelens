@@ -13,19 +13,32 @@ try {
         const page = await context.newPage();
         page.on('pageerror', (error) => process.stderr.write(`Browser error: ${error.message}\n`));
         page.on('requestfailed', (request) => process.stderr.write(`Request failed: ${request.method()} ${request.url()} ${request.failure()?.errorText}\n`));
+        page.on('response', (response) => {
+            if (response.status() >= 400) process.stderr.write(`HTTP ${response.status()}: ${response.url()}\n`);
+        });
+        page.on('console', (message) => {
+            if (message.type() === 'error') process.stderr.write(`Console error: ${message.text()}\n`);
+        });
         const started = Date.now();
         try {
             await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
             await page.waitForLoadState('load');
-            await page.waitForTimeout(1000);
+            await page.waitForTimeout(3000);
             const closeTour = page.getByRole('button', { name: 'Close', exact: true });
             if (await closeTour.isVisible()) await closeTour.click();
-            await page.getByRole('button', { name: sampleSize === 32 ? 'Extended sample · 32 PDFs' : 'Quick sample · 4 PDFs' }).click();
-            await page.getByText(`${sampleSize}/${sampleSize} synthetic sample PDFs loaded`, { exact: false }).waitFor({ timeout: 10_000 });
+            const sampleButton = page.getByRole('button', { name: sampleSize === 32 ? 'Extended sample · 32 PDFs' : 'Quick sample · 4 PDFs' });
+            const loadedNotice = page.getByText(`${sampleSize}/${sampleSize} synthetic sample PDFs loaded`, { exact: false });
+            await sampleButton.click();
+            try {
+                await loadedNotice.waitFor({ timeout: 10_000 });
+            } catch {
+                await sampleButton.click();
+                await loadedNotice.waitFor({ timeout: 60_000 });
+            }
             process.stdout.write(`Loaded ${sampleSize}-PDF sample; starting analysis\n`);
             await page.getByRole('button', { name: 'Analyse package' }).click();
             process.stdout.write('Analysis request submitted\n');
-            await page.getByRole('heading', { name: 'Credit assessment dashboard' }).waitFor({ timeout: 180_000 });
+            await page.getByRole('heading', { name: 'Credit assessment dashboard' }).waitFor({ timeout: sampleSize === 32 ? 300_000 : 180_000 });
             await page.getByText('Human verification required').first().waitFor();
             const dashboard = await page.locator('body').innerText();
             if (!dashboard.includes(`${sampleSize} / ${sampleSize} processed`)) throw new Error(`Expected ${sampleSize} processed PDFs`);

@@ -14,3 +14,14 @@ export function analysisLimitations(result: AnalysisResponse): string[] {
     }
     return limitations;
 }
+
+export function assessmentOrigin(result: AnalysisResponse): string {
+    const messages = result.errors.map((error) => error.message.toLowerCase());
+    if (messages.some((message) => message.includes('deterministic summary fallback') || message.includes('rule-based summary'))) {
+        return 'Rule-based fallback summary, not an AI-generated assessment. Verify all findings against the original documents.';
+    }
+    if (messages.some((message) => message.includes('deterministic 5c fallback'))) {
+        return 'AI-written summary based on a rule-based 5C fallback. Human verification is required.';
+    }
+    return 'AI-generated assessment, not a verified lending decision. Select a source to inspect its original page.';
+}

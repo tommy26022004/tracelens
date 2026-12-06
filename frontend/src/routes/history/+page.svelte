@@ -10,7 +10,7 @@
         id: string; created_at: string; category: string; title: string; status: string;
         origin: string; details?: string; evidence?: string; related_id?: string;
         version?: string; duration_seconds?: number; document_count?: number;
-        configuration?: Record<string, unknown>; application_id?: string;
+        configuration?: Record<string, unknown>; application_id?: string; analysis_flags?: string[];
         expected?: string; actual?: string; improvement?: string;
     };
     type ReviewSummary = { reviewers: string[]; latest_reviewer: string | null; last_reviewed: string | null; total: number; confirmed: number; needs_attention: number };
@@ -231,6 +231,9 @@
                 <time datetime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time>
             </div>
             <div class="mt-3 flex flex-wrap items-center gap-3"><h3 class="font-semibold text-slate-900">{entry.title}</h3><span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium">{entry.status.replaceAll('_', ' ')}</span></div>
+            {#if entry.analysis_flags?.length}
+                <div class="mt-2 flex flex-wrap gap-2">{#each entry.analysis_flags as flag}<span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">{flag}</span>{/each}</div>
+            {/if}
             {#if entry.category === 'analysis' && entry.application_id && !reviewSummaryError}
                 {@const review = reviewSummaries[entry.application_id]}
                 <div class="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-700">

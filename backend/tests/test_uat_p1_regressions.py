@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.agent.fallback_reasoning import build_fallback_five_c, build_fallback_summary
-from app.agent.inventory_claims import reconcile_absence_claims, reconcile_latest_ratio_citations
+from app.agent.inventory_claims import reconcile_absence_claims, reconcile_latest_ratio_citations, reconcile_review_checks, reconcile_unverified_schedule_claims
 from app.agent.nodes import ratios_node
 from app.ingestion.types import AuditedFinancials, FinancialPeriod
 from app.ratios.financial_ratios import compute_financial_ratios
@@ -76,6 +76,14 @@ def test_inventory_guard_distinguishes_retrieval_gap_from_missing_upload() -> No
     assert "no relevant excerpt was retrieved" in corrected
     assert "retrieved set does not contain management accounts" not in corrected
 
+    corrected, changed = reconcile_absence_claims(
+        "Collateral and condition documents missing.",
+        {"documents_by_kind": {"facility_statement": 2, "management_accounts": 4}},
+    )
+    assert changed
+    assert "includes facility statements and management accounts" in corrected
+    assert "documents missing" not in corrected
+
 
 def test_latest_claim_guard_replaces_wrong_year_citation() -> None:
     older = compute_financial_ratios(_financials(2023), "fin-2023")
@@ -88,3 +96,32 @@ def test_latest_claim_guard_replaces_wrong_year_citation() -> None:
     assert "2025-12-31" in corrected
     assert "[fin-2025:period:0]" in corrected
     assert "fin-2023" not in corrected
+
+
+def test_unverified_schedule_is_not_claimed_absent() -> None:
+    corrected, changed = reconcile_unverified_schedule_claims(
+        "Debt-service schedules are absent from the package."
+    )
+    assert changed
+    assert "not identified in the structured evidence" in corrected
+    assert "are absent" not in corrected
+    corrected, changed = reconcile_unverified_schedule_claims(
+        "Capacity: debt‑service schedule missing [facility:page:0]."
+    )
+    assert changed
+    assert "schedule missing" not in corrected
+    corrected, changed = reconcile_unverified_schedule_claims(
+        "No repayment schedule is present [facility:page:0]."
+    )
+    assert changed
+    assert "No repayment schedule" not in corrected
+    qualified = "A verified repayment schedule is not available for DSR."
+    corrected, changed = reconcile_unverified_schedule_claims(qualified)
+    assert not changed
+    assert corrected == qualified
+
+
+def test_supplied_management_accounts_are_not_requested_again() -> None:
+    checks = ["Request management accounts, industry analysis, and covenant terms."]
+    updated = reconcile_review_checks(checks, {"documents_by_kind": {"management_accounts": 4}})
+    assert updated == ["Review the supplied management accounts, industry analysis, and covenant terms."]

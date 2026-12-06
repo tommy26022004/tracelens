@@ -51,4 +51,5 @@ test('numbers sources consistently and displays verified page metadata', () => {
     assert.equal(citationLabel('two:summary:0', references), '[2]');
     assert.equal(citationTitle('one:summary:0', references), 'Bank July.pdf · pp. 1, 4');
     assert.equal(citationTitle('two:summary:0', references), 'Bank August.pdf · p. 2');
+    assert.equal(citationTitle('one:summary:0', { 'one:summary:0': { ...references['one:summary:0'], label: 'July bank totals' } }), 'July bank totals · Bank July.pdf · pp. 1, 4');
 });

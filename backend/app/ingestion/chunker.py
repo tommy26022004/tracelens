@@ -254,6 +254,7 @@ def chunk_audited_financials(fin: AuditedFinancials, document_id: str) -> list[C
                 page=1 if idx == 0 else 2,
                 source_metadata={
                     "period_end": period.period_end.isoformat(),
+                    "report_year_end": fin.financial_year_end.isoformat(),
                     "source_display_unit": fin.display_unit,
                     "canonical_unit": fin.canonical_unit,
                     "unit_multiplier": str(fin.unit_multiplier),

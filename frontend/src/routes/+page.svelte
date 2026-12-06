@@ -4,7 +4,7 @@
     import { buildReadinessActions } from '$lib/readinessAdvisor';
     import { buildReviewReport, type VerificationRecord, type VerificationEvent } from '$lib/reviewReport';
     import { createDemoPackage } from '$lib/demoPackage';
-    import { analysisLimitations } from '$lib/analysisLimitations';
+    import { analysisLimitations, assessmentOrigin } from '$lib/analysisLimitations';
     import { createLargeDemoPackage } from '$lib/largeDemoPackage';
     import { apiUrl } from '$lib/http';
     import { onMount } from 'svelte';
@@ -141,6 +141,7 @@
 	let uploadNotice: string | null = $state(null);
 	let jobProgress = $state(0);
 	let jobPhase = $state('');
+	let elapsedSeconds = $state(0);
 	const phaseLabels: Record<string, string> = { uploading: 'Uploading documents', queued: 'Preparing analysis', reading: 'Reading documents', extracting: 'Extracting information', validating: 'Checking documents', calculating: 'Calculating metrics', assessing: 'Assessing the 5Cs', summarising: 'Preparing assessment', saving: 'Saving results', completed: 'Analysis complete', failed: 'Analysis stopped' };
 	let activeView = $state('overview');
 	let sourceSearch = $state('');
@@ -293,6 +294,9 @@
 		result = null;
 		jobProgress = 0;
 		jobPhase = 'uploading';
+		elapsedSeconds = 0;
+		const startedAt = Date.now();
+		const elapsedTimer = window.setInterval(() => elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000), 1000);
 		try {
 			const completedResult = await analyseApplication(files, (update) => {
 				jobProgress = update.progress;
@@ -305,6 +309,7 @@
 		} catch (err) {
 			analyseError = err instanceof Error ? err.message : String(err);
 		} finally {
+			window.clearInterval(elapsedTimer);
 			analysing = false;
 		}
 	}
@@ -505,6 +510,7 @@
 				<div class="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
 					<div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={jobProgress} class="h-full bg-brand-600 transition-[width] duration-500 ease-out motion-reduce:transition-none" style={`width: ${jobProgress}%`}></div>
 				</div>
+				<p class="mt-1 text-xs text-slate-500">Elapsed {Math.floor(elapsedSeconds / 60)}m {String(elapsedSeconds % 60).padStart(2, '0')}s · Time remaining varies with document size and AI provider availability.</p>
 			</div>
 		{/if}
 
@@ -619,7 +625,7 @@
 				<div class="flex items-center justify-between">
 					<h2 class="text-base font-semibold text-slate-900">Package inventory</h2>
 					<span class="rounded-full px-2 py-1 text-xs font-medium {inventory.complete ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
-						{inventory.complete ? 'Complete' : 'Review required'}
+						{inventory.complete ? 'Required document types present' : 'Review inventory gaps'}
 					</span>
 				</div>
 				<div class="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -628,6 +634,7 @@
 					<div><p class="text-xs text-slate-500">Processed</p><p class="text-xl font-semibold">{inventory.extracted_documents}</p></div>
 					<div><p class="text-xs text-slate-500">Failed</p><p class="text-xl font-semibold">{inventory.failed_documents}</p></div>
 				</div>
+				<p class="mt-3 text-xs text-slate-600">Inventory status describes supplied document types only; it does not verify evidence retrieval or assessment accuracy.</p>
 				<div class="mt-4 flex flex-wrap gap-2">
 					{#each Object.entries(inventory.documents_by_kind) as [kind, count] (kind)}
 						<span class="rounded bg-slate-100 px-2 py-1 text-xs text-slate-700">{kind.replaceAll('_', ' ')}: {count}</span>
@@ -647,7 +654,7 @@
 			<div class="neo-card rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
 				<h2 class="text-base font-semibold text-slate-900">Assessment at a glance</h2>
 				<p class="mt-1 text-xs text-slate-500">
-                    AI-generated assessment, not a verified lending decision. Select a source to inspect its original page.
+                    {assessmentOrigin(result)}
 				</p>
 
 				<p class="mt-4 text-lg leading-snug font-medium text-slate-900">
@@ -808,6 +815,8 @@
             <section class="neo-card space-y-4 rounded-2xl p-6">
                 <h2 class="font-semibold">Financial ratios · FY {financial.period_end}</h2>
                 <p class="text-sm text-slate-600">Calculated from reported financial figures. Interpretation bands are prototype rules, not lending decisions. Historical results are not recalculated.</p>
+				<p class="text-xs text-slate-600">Source report: {shortDocumentName(financial.document_id)} · main FY {financial.period_end}. Comparative figures in a later report may differ; review validation findings before comparing years.</p>
+				<button type="button" class="text-sm font-semibold text-brand-700 underline" onclick={() => openChunk(`${financial.document_id}:period:0`)}>Inspect ratio source</button>
 				{#if Number(financial.unit_multiplier ?? '1') !== 1}
 					<p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Source amounts were reported in {financial.source_display_unit}; values below were normalized ×{Number(financial.unit_multiplier).toLocaleString('en-MY')} to {financial.canonical_unit ?? 'RM'} before calculations.</p>
 				{/if}

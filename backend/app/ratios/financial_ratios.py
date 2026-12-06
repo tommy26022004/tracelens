@@ -166,7 +166,7 @@ def _dsr(period: FinancialPeriod) -> Ratio:
         band=RatioBand.INSUFFICIENT_DATA,
         formula="cash_from_operations / verified annual principal and interest repayments",
         explanation=(
-            "No verified annual repayment schedule is supplied. Do not substitute "
+            "No verified annual repayment schedule was identified in structured inputs. Do not substitute "
             "a percentage of liabilities for principal repayments or infer repayment strength."
         ),
     )

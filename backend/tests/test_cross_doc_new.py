@@ -136,3 +136,22 @@ def test_financials_company_does_not_match_ssm() -> None:
     )
     mismatch = [i for i in issues if i.code == "FINANCIALS_SSM_MISMATCH"]
     assert mismatch and mismatch[0].severity is Severity.CRITICAL
+
+
+def test_audited_comparative_conflict_is_flagged_with_both_sources() -> None:
+    earlier = _fin()
+    earlier.financial_year_end = date(2024, 12, 31)
+    earlier.periods[0].period_end = date(2024, 12, 31)
+    later = _fin()
+    comparative = earlier.periods[0].model_copy(deep=True)
+    comparative.ebit += Decimal("5440.91")
+    comparative.cash_from_operations += Decimal("4963.64")
+    later.periods.append(comparative)
+
+    issues = run_cross_doc_checks(
+        [], [], [], [], fin_list=[earlier, later], fin_doc_ids=["fy2024", "fy2025"]
+    )
+    conflict = next(issue for issue in issues if issue.code == "AUDITED_PERIOD_CONFLICT")
+    assert conflict.severity is Severity.WARNING
+    assert "cash from operations" in conflict.message
+    assert conflict.citations == ["fy2024:period:0", "fy2025:period:1"]

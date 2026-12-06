@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.agent.fallback_reasoning import build_fallback_five_c, build_fallback_summary
-from app.agent.inventory_claims import reconcile_absence_claims, reconcile_latest_ratio_citations
+from app.agent.inventory_claims import reconcile_absence_claims, reconcile_latest_ratio_citations, reconcile_review_checks, reconcile_unverified_schedule_claims
 from app.agent.retrieval import (
     RetrievalBundle,
     context_citations,
@@ -36,6 +36,7 @@ from app.explainability.summary import (
     extract_citations,
     has_unsupported_critical_label,
     normalise_inventory_headline_citations,
+    remove_unsupported_bank_totals,
 )
 from app.explainability.summary import (
     build_prompt as build_summary_prompt,
@@ -413,6 +414,15 @@ def extract_node(state: AgentState, *, store: VectorStore | None = None) -> dict
                 "document_id": document_id,
                 "filename": filename,
                 "pages": source_pages,
+                "label": (
+                    f"FY {chunk.source_metadata['period_end'][:4]} financial figures"
+                    if chunk.kind == "period"
+                    else str(chunk.source_metadata.get("description", ""))[:70]
+                    if chunk.kind == "transaction"
+                    else f"Tax year {chunk.source_metadata['year_of_assessment']}"
+                    if kind == DocumentKind.TAX_RETURN
+                    else f"{kind.value.replace('_', ' ')} {chunk.kind}"
+                ),
             }
         chunks_upserted += vector_store.upsert_chunks(chunks)
         citations.extend(c.chunk_id for c in chunks)
@@ -639,10 +649,20 @@ def _package_evidence(state: AgentState) -> str:
             "package_cash_flow": state["ratios"].get("package_cash_flow", {}),
             "financial_trend": state["ratios"].get("financial_trend", {}),
             "package_inventory": compact_inventory,
-            "tax_returns": tax_evidence(state),
+            "tax_returns": [
+                {
+                    key: item[key]
+                    for key in (
+                        "chunk_id", "year_of_assessment", "gross_business_income",
+                        "chargeable_income", "tax_payable",
+                    )
+                }
+                for item in tax_evidence(state)
+            ],
             "tax_limitations": "Reported tax figures are not audited profit, proof of payment or verified repayment capacity. Cite the exact supplied chunk_id for tax facts.",
         },
         default=str,
+        separators=(",", ":"),
     )
 
 
@@ -667,12 +687,36 @@ def _prompt_citations(
     return sorted(candidates & state.get("citation_sources", {}).keys())
 
 
-def _summary_retrieval(retrieval: RetrievalBundle) -> RetrievalBundle:
-    structured_kinds = {"bank_statement", "audited_financials", "tax_return"}
+def _summary_retrieval(
+    retrieval: RetrievalBundle, preferred_chunk_ids: list[str] | None = None
+) -> RetrievalBundle:
+    supporting_kinds = {"facility_statement", "management_accounts", "cash_flow_forecast"}
     compact = retrieval.model_copy(deep=True)
-    compact.evidence = [
-        item for item in compact.evidence if item.document_kind not in structured_kinds
-    ]
+    selected_kinds: set[str] = set()
+    selected_evidence = []
+    priority = {chunk_id: index for index, chunk_id in enumerate(preferred_chunk_ids or [])}
+    for item in sorted(
+        compact.evidence,
+        key=lambda evidence: priority.get(evidence.chunk_id, len(priority)),
+    ):
+        if item.document_kind in supporting_kinds and item.document_kind not in selected_kinds:
+            selected_evidence.append(item)
+            selected_kinds.add(item.document_kind)
+    compact.evidence = selected_evidence
+    return compact
+
+
+def _prompt_retrieval(retrieval: RetrievalBundle) -> RetrievalBundle:
+    compact = retrieval.model_copy(deep=True)
+    by_id = {item.chunk_id: item for item in compact.evidence}
+    selected: dict[str, None] = {}
+    supporting_kinds = {"facility_statement", "management_accounts", "cash_flow_forecast"}
+    for query in compact.queries:
+        relevant = [chunk_id for chunk_id in query.selected_chunk_ids if chunk_id in by_id]
+        for chunk_id in relevant:
+            if by_id[chunk_id].document_kind in supporting_kinds or chunk_id == relevant[0]:
+                selected[chunk_id] = None
+    compact.evidence = [by_id[chunk_id] for chunk_id in selected]
     return compact
 
 
@@ -690,7 +734,8 @@ def assess_5c_node(
     retrieval = retrieve_evidence(state, store or VectorStore())
     retrieval.consumed_by = ["assess_5c"]
     allowed_chunk_ids = context_citations(state, retrieval)
-    prompt_chunk_ids = _prompt_citations(state, retrieval)
+    prompt_retrieval = _prompt_retrieval(retrieval)
+    prompt_chunk_ids = _prompt_citations(state, prompt_retrieval)
     allowed_set = set(allowed_chunk_ids)
     prompt = build_five_c_prompt(
         metrics,
@@ -698,7 +743,7 @@ def assess_5c_node(
         financial_ratios=financial_ratios,
         allowed_chunk_ids=prompt_chunk_ids,
         package_evidence=_package_evidence(state),
-        retrieved_evidence=evidence_prompt(retrieval, text_limit=300),
+        retrieved_evidence=evidence_prompt(prompt_retrieval, text_limit=300),
     )
     errors: list[AgentError] = [
         AgentError(node="assess_5c", message=warning) for warning in retrieval.warnings
@@ -769,6 +814,9 @@ def assess_5c_node(
         )
         if corrected:
             errors.append(AgentError(node="assess_5c", message="Clarified document availability against the package inventory.", recoverable=True))
+        dimension.reasoning, corrected_schedule = reconcile_unverified_schedule_claims(dimension.reasoning)
+        if corrected_schedule:
+            errors.append(AgentError(node="assess_5c", message="Clarified unverified repayment-schedule availability.", recoverable=True))
 
     citations: list[str] = []
     if not financial_ratios or all(ratio.dsr.value is None for ratio in financial_ratios):
@@ -844,6 +892,17 @@ def assess_5c_node(
         if state.get("tax_returns"):
             character_checks.append("verify tax filing acceptance and payment records")
         assessment.character.flags_for_human_review.append("; ".join(character_checks) + ".")
+    else:
+        assessment.character.rating = type(assessment.character.rating)("insufficient_data")
+        assessment.character.reasoning = (
+            "The supplied bank statements show account activity, but do not independently "
+            "verify repayment conduct or the absence of arrears. Registration and tax-return "
+            "documents do not establish current compliance, accepted filing, or tax payment. "
+            "Verify these matters with the original records before assigning a Character rating."
+        )
+        assessment.character.flags_for_human_review.append(
+            "Verify repayment conduct, tax filing acceptance, and registration status independently."
+        )
     concentration_percentages, concentration_citations = _high_management_concentration(retrieval)
     if concentration_percentages:
         assessment.conditions.rating = type(assessment.conditions.rating)("weak")
@@ -892,6 +951,9 @@ def assess_5c_node(
         assessment.collateral,
         assessment.conditions,
     ):
+        dim.flags_for_human_review = reconcile_review_checks(
+            dim.flags_for_human_review, state.get("package_inventory", {})
+        )
         citations.extend(dim.evidence_chunk_ids)
 
     step = ReasoningStep(
@@ -947,7 +1009,15 @@ def summarise_node(
         raise ValueError("Summary retrieval evidence belongs to a different application")
     retrieval.consumed_by = list(dict.fromkeys([*retrieval.consumed_by, "summarise"]))
     allowed_chunk_ids = context_citations(state, retrieval)
-    summary_retrieval = _summary_retrieval(retrieval)
+    preferred_chunk_ids = list(dict.fromkeys(
+        chunk_id
+        for dimension in (
+            five_c.character, five_c.capacity, five_c.capital,
+            five_c.collateral, five_c.conditions,
+        )
+        for chunk_id in dimension.evidence_chunk_ids
+    ))
+    summary_retrieval = _summary_retrieval(retrieval, preferred_chunk_ids)
     prompt_chunk_ids = _prompt_citations(state, summary_retrieval, bank_limit=3)
     prompt_chunk_ids = sorted(
         set(prompt_chunk_ids).union(
@@ -1039,12 +1109,19 @@ def summarise_node(
 
     summary.headline, corrected_headline = reconcile_absence_claims(summary.headline, state.get("package_inventory", {}))
     summary.body, corrected_body = reconcile_absence_claims(summary.body, state.get("package_inventory", {}))
+    summary.recommended_human_checks = reconcile_review_checks(
+        summary.recommended_human_checks, state.get("package_inventory", {})
+    )
+    summary.headline, corrected_schedule_headline = reconcile_unverified_schedule_claims(summary.headline)
+    summary.body, corrected_schedule_body = reconcile_unverified_schedule_claims(summary.body)
     summary.headline, corrected_latest_headline = reconcile_latest_ratio_citations(summary.headline, financial_ratios, allowed_chunk_ids)
     summary.body, corrected_latest_body = reconcile_latest_ratio_citations(summary.body, financial_ratios, allowed_chunk_ids)
     if corrected_latest_headline or corrected_latest_body:
         errors.append(AgentError(node="summarise", message="Corrected a latest-year ratio citation against the audited financial periods.", recoverable=True))
     if corrected_headline or corrected_body:
         errors.append(AgentError(node="summarise", message="Corrected an unsupported document-absence claim against the package inventory.", recoverable=True))
+    if corrected_schedule_headline or corrected_schedule_body:
+        errors.append(AgentError(node="summarise", message="Clarified unverified repayment-schedule availability.", recoverable=True))
     cited = set(extract_citations(summary.headline) + extract_citations(summary.body))
     invalid = sorted(cited - allowed_set)
 
@@ -1093,6 +1170,19 @@ def summarise_node(
                 recoverable=True,
             )
         )
+    if not used_fallback:
+        bank_citation_ids = {f"{metric.document_id}:summary:0" for metric in metrics}
+        summary.body, removed_bank_total = remove_unsupported_bank_totals(
+            summary.body, state["ratios"].get("package_cash_flow", {}), bank_citation_ids
+        )
+        if removed_bank_total:
+            errors.append(
+                AgentError(
+                    node="summarise",
+                    message="Removed a package-wide bank total without citations to every contributing statement.",
+                    recoverable=True,
+                )
+            )
     required_checks = [finding for finding in inconsistencies if finding.severity.value != "info"]
     summary.recommended_human_checks = _clean_human_checks(
         [*summary.recommended_human_checks, *retrieval.warnings],

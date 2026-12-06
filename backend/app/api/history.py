@@ -59,14 +59,29 @@ def read_records() -> list[dict]:
     return sorted(records, key=lambda record: record["created_at"], reverse=True)
 
 
+def _list_item(record: dict) -> dict:
+    item = {key: value for key, value in record.items() if key != "result"}
+    result = record.get("result") or {}
+    if record.get("category") == "analysis" and result:
+        messages = [str(error.get("message", "")).lower() for error in result.get("errors", [])]
+        flags = []
+        if any("deterministic 5c fallback" in message for message in messages):
+            flags.append("5C fallback")
+        if any("deterministic summary fallback" in message or "rule-based summary" in message for message in messages):
+            flags.append("Summary fallback")
+        if result.get("retrieval", {}).get("status") == "partial":
+            flags.append("Partial retrieval")
+        item["analysis_flags"] = flags
+    return item
+
+
 @router.get("")
 def list_history(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0)) -> dict:
     try:
         records = read_records()
     except (OSError, ValueError) as error:
         raise HTTPException(503, "History could not be read; existing records were not modified") from error
-    return {"items": [{key: value for key, value in record.items() if key != "result"}
-                      for record in records[offset:offset + limit]], "total": len(records)}
+    return {"items": [_list_item(record) for record in records[offset:offset + limit]], "total": len(records)}
 
 
 @router.post("", status_code=201)

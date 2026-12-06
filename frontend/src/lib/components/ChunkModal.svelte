@@ -79,7 +79,10 @@
                         {/if}
 
                         {#if chunk.pdf_url}
-                            <a class="inline-block text-sm font-semibold text-brand-700 hover:underline" href={chunk.pdf_url + (selectedPage ? '#page=' + selectedPage : '')} target="_blank" rel="noreferrer">Open original PDF ↗</a>
+                            <div class="flex flex-wrap gap-4 text-sm font-semibold text-brand-700">
+                                <a class="hover:underline" href={chunk.pdf_url + (selectedPage ? '#page=' + selectedPage : '')} target="_blank" rel="noreferrer">Open original PDF ↗</a>
+                                <a class="hover:underline" href={chunk.pdf_url + (selectedPage ? '#page=' + selectedPage : '')}>Open PDF in this tab</a>
+                            </div>
                         {:else}
                             <p class="rounded-md bg-amber-50 p-3 text-sm text-amber-900">The original PDF is unavailable for this older result. Re-upload the package to preserve its source files.</p>
                         {/if}
@@ -104,6 +107,10 @@
                         {#if chunk.source_locations.length > 0}
                             <div>
                                 <p class="text-xs font-semibold uppercase text-slate-500">Source text · Page {selectedPage}</p>
+                                {#if chunk.kind === 'period' && typeof chunk.source_metadata.report_year_end === 'string'}
+                                    {@const reportYear = Number(chunk.source_metadata.report_year_end.slice(0, 4))}
+                                    <p class="mt-1 text-xs text-slate-600">Table columns: FY{reportYear} (current report) · FY{reportYear - 1} (comparative). Confirm each figure against the page image.</p>
+                                {/if}
                                 <ul class="mt-2 space-y-2">
                                     {#each chunk.source_locations.filter((location) => location.page === selectedPage) as location, index (index)}
                                         <li class="rounded-md border border-slate-200 p-3 text-xs text-slate-700">

@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from app.ingestion.types import AuditedFinancials, BankStatement, SSMRegistration, TaxReturn
+from app.ingestion.types import AuditedFinancials, BankStatement, FinancialPeriod, SSMRegistration, TaxReturn
 from app.ratios.package_metrics import compute_package_cash_flow
 from app.validation.checks import Inconsistency, Severity
 
@@ -265,6 +265,43 @@ def _check_audited_company_vs_ssm(
     return issues
 
 
+def _check_audited_period_conflicts(
+    fin_list: list[AuditedFinancials], fin_doc_ids: list[str]
+) -> list[Inconsistency]:
+    reported: dict[str, tuple[FinancialPeriod, str, int]] = {}
+    issues: list[Inconsistency] = []
+    for financials, document_id in zip(fin_list, fin_doc_ids, strict=True):
+        for index, period in enumerate(financials.periods):
+            year = period.period_end.isoformat()
+            previous = reported.get(year)
+            if previous is None:
+                reported[year] = (period, document_id, index)
+                continue
+            earlier, earlier_id, earlier_index = previous
+            differences = [
+                f"{field.replace('_', ' ')} RM {getattr(earlier, field):,.2f} vs RM {getattr(period, field):,.2f}"
+                for field in ("revenue", "ebit", "net_profit", "cash_from_operations")
+                if abs(getattr(earlier, field) - getattr(period, field)) > Decimal("1")
+            ]
+            if differences:
+                issues.append(
+                    Inconsistency(
+                        code="AUDITED_PERIOD_CONFLICT",
+                        severity=Severity.WARNING,
+                        message=(
+                            f"FY {year} differs between audited reports: {'; '.join(differences)}. "
+                            "Ratios use the main period of each report; verify whether comparative "
+                            "figures were restated before relying on a trend."
+                        ),
+                        citations=[
+                            f"{earlier_id}:period:{earlier_index}",
+                            f"{document_id}:period:{index}",
+                        ],
+                    )
+                )
+    return issues
+
+
 def run_cross_doc_checks(
     statements: list[BankStatement],
     bank_doc_ids: list[str],
@@ -285,4 +322,5 @@ def run_cross_doc_checks(
         *_check_declared_income_vs_deposits(statements, bank_doc_ids, tax_list, tax_doc_ids),
         *_check_declared_income_vs_audited_revenue(fin_list, fin_doc_ids, tax_list, tax_doc_ids),
         *_check_audited_company_vs_ssm(fin_list, fin_doc_ids, ssm_list, ssm_doc_ids),
+        *_check_audited_period_conflicts(fin_list, fin_doc_ids),
     ]
